@@ -1,0 +1,79 @@
+name: Contar un fallo / Report a problem
+description: El juego no abre, se ve mal, va a tirones o tiene retraso
+labels: ["fallo"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Gracias por avisar. Cuanto más completes, más fácil es arreglarlo. *English is fine too.*
+        Lo que escribas aquí es **público**: no pongas tu nombre real, tu correo ni contraseñas.
+  - type: input
+    id: juego
+    attributes:
+      label: Juego y tienda / Game and store
+      placeholder: Valheim, Steam
+    validations:
+      required: true
+  - type: input
+    id: grafica
+    attributes:
+      label: Tarjeta gráfica / Graphics card
+      placeholder: Radeon RX 7600 XT
+    validations:
+      required: true
+  - type: input
+    id: pantalla
+    attributes:
+      label: Resolución y hercios del monitor / Resolution and refresh rate
+      placeholder: 1920x1080, 60 Hz
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versión de EVOLUTION-593 / Version
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: generador
+    attributes:
+      label: Generador de fotogramas / Frame generation
+      options:
+        - X2
+        - X3
+        - X4
+        - Completar a 60
+        - Apagado / Off
+        - No lo sé / I don't know
+    validations:
+      required: true
+  - type: input
+    id: fps
+    attributes:
+      label: Fotogramas sin y con el generador / FPS without and with it
+      placeholder: 45 sin, 90 con. Tengo un límite puesto a 45 en el juego
+  - type: textarea
+    id: que
+    attributes:
+      label: Qué pasa y cómo repetirlo / What happens and how to repeat it
+    validations:
+      required: true
+  - type: dropdown
+    id: sin
+    attributes:
+      label: ¿Pasa también sin el mod? / Does it happen without the mod?
+      options:
+        - "No"
+        - Sí / Yes
+        - No lo he probado / Not tested
+    validations:
+      required: true
+  - type: textarea
+    id: archivos
+    attributes:
+      label: Registro y capturas / Log and pictures
+      description: >
+        Arrastra aquí una captura o un vídeo, y estos dos archivos de la carpeta del juego:
+        EVOLUTION-593/Analisis/fluidez.txt y parones.txt. / Please attach those two files and a picture or video.
+        Si te pedimos también OptiScaler.log, puede llevar tu nombre de usuario de Windows en las rutas: ábrelo y cámbialo antes de subirlo.

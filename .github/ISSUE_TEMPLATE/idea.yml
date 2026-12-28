@@ -1,0 +1,10 @@
+name: Proponer una mejora / Suggest something
+description: Una idea, o un juego que te gustaría que funcionara
+labels: ["idea"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Tu idea / Your idea
+    validations:
+      required: true
