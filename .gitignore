@@ -418,7 +418,6 @@ FodyWeavers.xsd
 *.dylib
 *.dll
 
-!external/directx_agility_sdk/lib/D3D12Core.dll
 
 # Fortran module files
 *.mod
@@ -440,15 +439,13 @@ CyberFSR/imgui.ini
 /OptiScaler/resource_build_commit.h
 /OptiScaler/misc/Telemetry.cpp
 /OptiScaler/misc/Telemetry.h
-
-# Optional DirectX Agility SDK runtime, installed locally by whoever wants it (see README.md)
-external/directx_agility_sdk/lib/
+external/Mochizuki/*.zip
 
 # Official NVIDIA DLSS SDK headers, obtained from NVIDIA by whoever builds (see README.md). Never commit them.
 external/nvidia_dlss_sdk/
 
-# Mochizuki (DLSSNR-AMD): 300 MB, downloaded; see crear_paquete.ps1
-external/Mochizuki/*.zip
-
-# MFG Unlocker (dashdogy): the installer takes it from its author's page, see buscador.h. Never commit it.
-*.asi
+# Microsoft tools: only to regenerate the precompiled shaders. They come with the Windows SDK.
+OptiScaler/shaders/shader_tools/*.exe
+OptiScaler/shaders/shader_tools/*.dll
+OptiScaler/library/d3dx/
+OptiScaler/include/d3dx/D3DX11*.h

@@ -10,9 +10,6 @@
 
 #include <resource_tracking/ResTrack_Dx12.h>
 
-// The NGX module (proxies/Nvngx_Proxy.h can't be included here: CustomProviders' Upscaler clashes), inputs/NVNGX.cpp
-HMODULE IlionNgxModule();
-
 #include <proxies/D3D12_Proxy.h>
 #include <proxies/XeFG_Proxy.h>
 #include <proxies/XeSS_Proxy.h>
@@ -2403,14 +2400,9 @@ static HRESULT hkD3D12GetInterface(REFCLSID rclsid, REFIID riid, void** ppvDebug
     return result;
 }
 
-// Device discovery and NGX initialization can overlap. Installing d4r's
-// command hooks can also create a device and re-enter this function. Never
-// overwrite live Detours trampolines from a second installation attempt.
-static bool deviceHookInstalling = false;
 static void HookToDevice(ID3D12Device* InDevice)
 {
-    std::lock_guard<std::recursive_mutex> lock(deviceHookMutex);
-    if (InDevice == nullptr || deviceHookInstalling)
+    if (InDevice == nullptr)
         return;
 
     // Later devices can have another Release, it tracks the current d3d12 device too
@@ -2427,9 +2419,6 @@ static void HookToDevice(ID3D12Device* InDevice)
     if (o_CreateSampler != nullptr)
         return;
 
-    deviceHookInstalling = true;
-    struct InstallationGuard { ~InstallationGuard() { deviceHookInstalling = false; } } installationGuard;
-
     LOG_DEBUG("Dx12");
 
     // Get the vtable pointer
@@ -2438,19 +2427,6 @@ static void HookToDevice(ID3D12Device* InDevice)
     ID3D12Device* realDevice = nullptr;
     if (Util::CheckForRealObject(__FUNCTION__, InDevice, (IUnknown**) &realDevice))
         pVTable = *(PVOID**) realDevice;
-
-    if (State::Instance().dlssExternalBackend)
-    {
-        // Capture command signatures/resources created before the game's NGX
-        // Init. Install before adding OptiScaler's own method trampolines.
-        using InstallCommandBackend = unsigned (*)(ID3D12Device*);
-        auto install = reinterpret_cast<InstallCommandBackend>(KernelBaseProxy::GetProcAddress_()(
-            IlionNgxModule(), "d4r_D3D12_InstallCommandBackend"));
-        auto result = install ? install(realDevice ? realDevice : InDevice) : 0;
-        LOG_INFO("External d4r command backend installed at device discovery: result={:X}", result);
-        if (result != 1)
-            LOG_ERROR("External d4r early command tracking failed; DLSS initialization must be checked");
-    }
 
     // hudless
     o_CreateSampler = (PFN_CreateSampler) pVTable[22];
@@ -2576,7 +2552,6 @@ static void HookToDevice(ID3D12Device* InDevice)
 
 static void UnhookDevice()
 {
-    std::lock_guard<std::recursive_mutex> lock(deviceHookMutex);
     LOG_FUNC();
 
     DetourTransactionBegin();

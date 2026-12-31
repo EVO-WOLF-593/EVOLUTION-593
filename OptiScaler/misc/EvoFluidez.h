@@ -1,7 +1,7 @@
 #pragma once
 
 #include <misc/EvoPaths.h>
-#include <misc/HwTelemetry.h>
+#include <misc/EvoCarga.h>
 #include <misc/renegado/EscribirAparte.h>
 #include <Util.h>
 
@@ -17,6 +17,14 @@
 class EvoFluidez
 {
   public:
+    // From the bridge of the Vulkan games (EvoVkBridge.h), since the line before
+    static inline std::atomic<uint32_t> Remade { 0 };   // shared textures made again, for a change of size or format
+    static inline std::atomic<uint32_t> Ahead { 0 };    // presents with a later frame already being recorded
+    static inline std::atomic<uint32_t> Unseen { 0 };   // presents whose frame had to be guessed
+    static inline std::atomic<uint32_t> Extra { 0 };    // uses of the upscaler besides the one of the frame shown
+    static inline std::atomic<uint32_t> Again { 0 };    // frames the generator started again with: they show no new picture
+    static inline std::atomic<uint32_t> Missing { 0 };  // frames without depth or motion
+
     // why: nullptr when the frame was sent to the generator. presentMs: how long the last present held the game
     void Frame(const char* why, uint32_t generated, uint32_t wanted, double presentMs, double generatorMs, double upscalerMs)
     {
@@ -71,15 +79,19 @@ class EvoFluidez
                              return folder / L"fluidez.txt";
                          });
         }
-        HwTelemetry::KeepAlive();
-        const auto hw = HwTelemetry::Get();
-        const auto value = [&](HwTelemetry::Metric m) { return hw.values[m].valid ? std::format("{:.0f}", hw.values[m].value) : std::string("-"); };
+        EvoCarga::Start();
+        const auto value = [](float v) { return v >= 0.f ? std::format("{:.0f}", v) : std::string("-"); };
         const double s = (now - _second) / 1000.0;
         std::string notes;
         for (const auto& [name, count] : _why)
             notes += std::format(" {} x{};", name, count);
+        for (auto [name, counter] : { std::pair { "texturas rehechas", &Remade }, std::pair { "juego adelantado", &Ahead },
+                                      std::pair { "envio no visto", &Unseen }, std::pair { "escalador usado de mas", &Extra },
+                                      std::pair { "generador desde cero", &Again }, std::pair { "sin profundidad o movimiento", &Missing } })
+            if (const auto count = counter->exchange(0); count > 0)
+                notes += std::format(" {} x{};", name, count);
         _file->Add(std::format("{:.0f} | {:.0f} | {:.0f} | {:.1f} ({:.1f}) | {:.1f} | {:.2f} | {:.2f} | {} | {} | {} |{}\n", (now - _start) / 1000.0,
-                             _frames / s, _shown / s, _worst, _worstHeld, _held / _frames, _generator, _upscaler, value(HwTelemetry::GpuUsage),
-                             value(HwTelemetry::CpuUsage), value(HwTelemetry::VramUsed), notes));
+                             _frames / s, _shown / s, _worst, _worstHeld, _held / _frames, _generator, _upscaler, value(EvoCarga::Gpu),
+                             value(EvoCarga::Cpu), value(EvoCarga::VramMb), notes));
     }
 };

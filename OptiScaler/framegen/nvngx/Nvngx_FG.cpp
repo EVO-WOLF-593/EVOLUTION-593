@@ -9,10 +9,6 @@
 #include "IFGNvngx.h"
 #include "Nvngx_Nukems.h"
 #include "Nvngx_Arturs.h"
-#include "Nvngx_HelixSR.h"
-#include "Nvngx_XeMfgXmx.h"
-#include "Nvngx_ApexFg.h"
-#include "Nvngx_FakeMichau.h"
 #include "Nvngx_FFX.h"
 #include "Nvngx_Combo.h"
 #include "Nvngx_Custom.h"
@@ -58,80 +54,12 @@ IFGNvngx* Nvngx_FG::getProvider()
         _provider = std::make_unique<Nvngx_Combo>();
         break;
 
-    case FGNvngxReplacement::HelixSR:
-        _provider = std::make_unique<Nvngx_HelixSR>();
-        break;
-
-    case FGNvngxReplacement::XeMfgXmx:
-        _provider = std::make_unique<Nvngx_XeMfgXmx>();
-        break;
-
-    case FGNvngxReplacement::ApexFg:
-        _provider = std::make_unique<Nvngx_ApexFg>();
-        break;
-
-    case FGNvngxReplacement::FakeMichauXeFG:
-        _provider = std::make_unique<Nvngx_FakeMichau>();
-        break;
-
     case FGNvngxReplacement::Custom:
         _provider = std::make_unique<Nvngx_Custom>(State::Instance().activeFgNvngxCustom);
         break;
 
     case FGNvngxReplacement::None:
     default:
-        return nullptr;
-    }
-
-    // ILION dev.51-exp2: NVIDIA FG Lite is never replaced by another generator without the user knowing: when HelixSR's
-    // frame generation can't be loaded, DLSSG stays off and the menu says why
-    if (selectedProvider == FGNvngxReplacement::HelixSR && !_provider->isDx12Available())
-    {
-        LOG_ERROR("NVIDIA FG Lite is not available (HelixSR 2.0.0 frame generation not found): no fallback");
-        ImGui::InsertNotification(
-            { ImGuiToastType::Error, 20000, "NVIDIA FG Lite is not available.\nHelixSR 2.0.0 frame generation not found." });
-        Config::Instance()->FGNvngxReplacement.set_volatile_value(FGNvngxReplacement::None);
-        State::Instance().activeFgNvngx = FGNvngxReplacement::None;
-        _provider.reset();
-        return nullptr;
-    }
-
-    // ILION v1.4.0: XeMFG XMX either loads or stays off, the menu says why: another generator in its place would
-    // show as XeMFG XMX
-    if (selectedProvider == FGNvngxReplacement::XeMfgXmx && !_provider->isDx12Available())
-    {
-        LOG_ERROR("XeMFG XMX is not available (dlssg_to_xefg_intel_is_better.dll not found or not loadable): no fallback");
-        ImGui::InsertNotification({ ImGuiToastType::Error, 20000,
-                                    "XeMFG XMX is not available.\nOptiScaler\\custom\\XeMFG XMX\\dlssg not found." });
-        Config::Instance()->FGNvngxReplacement.set_volatile_value(FGNvngxReplacement::None);
-        State::Instance().activeFgNvngx = FGNvngxReplacement::None;
-        _provider.reset();
-        return nullptr;
-    }
-
-    // ILION v1.4.1.1: ANR FG either loads or stays off, as XeMFG XMX
-    if (selectedProvider == FGNvngxReplacement::ApexFg && !_provider->isDx12Available())
-    {
-        LOG_ERROR("ANR FG is not available (nvngx_dlssg.dll of Apex Neural Rendering FG not found or not loadable): no fallback");
-        ImGui::InsertNotification({ ImGuiToastType::Error, 20000,
-                                    "ANR FG is not available.\nOptiScaler\\custom\\Apex Neural Rendering FG\\dlssg not found." });
-        Config::Instance()->FGNvngxReplacement.set_volatile_value(FGNvngxReplacement::None);
-        State::Instance().activeFgNvngx = FGNvngxReplacement::None;
-        _provider.reset();
-        return nullptr;
-    }
-
-    // ILION v1.4.1.2: DLSSG-XeFG (FakeMichau) either loads or stays off, as XeMFG XMX: another generator in its place
-    // would show as DLSSG-XeFG
-    if (selectedProvider == FGNvngxReplacement::FakeMichauXeFG && !_provider->isDx12Available())
-    {
-        LOG_ERROR("DLSSG-XeFG is not available (dlssg_to_xefg_intel_is_better.dll not found, not loadable or without "
-                  "a usable libxess_fg.dll): no fallback");
-        ImGui::InsertNotification({ ImGuiToastType::Error, 20000,
-                                    "DLSSG-XeFG is not available.\nOptiScaler\\custom\\DLSSG-XeFG\\dlssg not found or not usable." });
-        Config::Instance()->FGNvngxReplacement.set_volatile_value(FGNvngxReplacement::None);
-        State::Instance().activeFgNvngx = FGNvngxReplacement::None;
-        _provider.reset();
         return nullptr;
     }
 
@@ -423,11 +351,10 @@ NVSDK_NGX_Result Nvngx_FG::D3D12_CreateFeature(ID3D12GraphicsCommandList* InCmdL
         result = provider->D3D12_CreateFeature(InCmdList, InFeatureID, InParameters, &proxyHandle->nativeHandle);
     }
 
-    // The game gets no handle to release (ILION dev.51-exp2, as HelixSR Scaler 1.1.0: a refused feature)
+    // The game gets no handle to release
     if (result != NVSDK_NGX_Result_Success)
     {
         delete proxyHandle;
-        *OutHandle = nullptr;
         return result;
     }
 

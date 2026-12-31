@@ -601,7 +601,7 @@ std::vector<PluginApi::TabInfo> PluginApi::GetTabs()
     tabs.reserve(_tabs.size());
 
     for (const auto& tab : _tabs)
-        tabs.push_back({ tab->name, tab->description, tab->plugin != nullptr ? tab->plugin->name : std::string() });
+        tabs.push_back({ tab->name, tab->description });
 
     return tabs;
 }
@@ -620,7 +620,7 @@ void PluginApi::DrawTab(size_t index, float menuScale, ImVec4 (*colorMap)(const 
 
     if (tab->faulted)
     {
-        ImGui::TextColored(colorMap != nullptr ? colorMap(ImVec4(1.0f, 0.4f, 0.4f, 1.0f)) : ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s",
+        ImGui::TextColored(colorMap(ImVec4(1.0f, 0.4f, 0.4f, 1.0f)), "%s",
                            "This plugin crashed while drawing its tab and was disabled.\nCheck the log for details.");
         return;
     }

@@ -6,6 +6,7 @@
 #include "VulkanwDx12_Hooks.h"
 
 #include <State.h>
+#include <with_dx12/EvoVkBridge.h>
 #include <Config.h>
 
 #include <magic_enum.hpp>
@@ -6098,6 +6099,10 @@ void Vulkan_wDx12::hk_vkCmdExecuteCommands(VkCommandBuffer commandBuffer, uint32
               commandBufferCount, (size_t) pCommandBuffers);
 #endif
 
+    // EVOLUTION-593: the frame of a secondary command buffer goes with the one that runs it
+    for (uint32_t i = 0; i < commandBufferCount; i++)
+        EvoVkBridge::Executed(commandBuffer, pCommandBuffers[i]);
+
     VkCommandBuffer cmdBuffer = commandBuffer;
 
     auto mappedVirtualCmdBuffer = GetVirtualCommandBuffer(cmdBuffer);
@@ -6607,6 +6612,7 @@ VkResult Vulkan_wDx12::hk_vkQueueSubmit(VkQueue queue, uint32_t submitCount, con
     {
         for (uint32_t j = 0; j < pSubmits[i].commandBufferCount; j++)
         {
+            EvoVkBridge::Submitted(pSubmits[i].pCommandBuffers[j]); // EVOLUTION-593
             PendingInterop interop { i, j };
             if (TakePendingSubmission(pSubmits[i].pCommandBuffers[j], interop.pending))
                 interops.push_back(interop);
@@ -6835,6 +6841,7 @@ VkResult Vulkan_wDx12::hk_vkQueueSubmit2(VkQueue queue, uint32_t submitCount, co
     {
         for (uint32_t j = 0; j < pSubmits[i].commandBufferInfoCount; j++)
         {
+            EvoVkBridge::Submitted(pSubmits[i].pCommandBufferInfos[j].commandBuffer); // EVOLUTION-593
             PendingInterop interop { i, j };
             if (TakePendingSubmission(pSubmits[i].pCommandBufferInfos[j].commandBuffer, interop.pending))
                 interops.push_back(interop);
@@ -6864,6 +6871,7 @@ VkResult Vulkan_wDx12::hk_vkQueueSubmit2KHR(VkQueue queue, uint32_t submitCount,
     {
         for (uint32_t j = 0; j < pSubmits[i].commandBufferInfoCount; j++)
         {
+            EvoVkBridge::Submitted(pSubmits[i].pCommandBufferInfos[j].commandBuffer); // EVOLUTION-593
             PendingInterop interop { i, j };
             if (TakePendingSubmission(pSubmits[i].pCommandBufferInfos[j].commandBuffer, interop.pending))
                 interops.push_back(interop);

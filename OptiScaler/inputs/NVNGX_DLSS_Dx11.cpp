@@ -1,6 +1,7 @@
 #include "pch.h"
 
 #include "Config.h"
+#include "NVNGX_Compat.h"
 #include "Util.h"
 
 #include <upscalers/IFeature_Dx11.h>
@@ -8,7 +9,6 @@
 #include <upscalers/dlss/DLSSFeature_Dx11.h>
 
 #include "NVNGX_DLSS.h"
-#include "NVNGX_Compat.h"
 #include "NVNGX_Parameter.h"
 #include "proxies/Nvngx_Proxy.h"
 

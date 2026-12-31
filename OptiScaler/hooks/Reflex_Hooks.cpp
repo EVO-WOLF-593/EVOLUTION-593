@@ -1,11 +1,6 @@
 #include "pch.h"
-#include <misc/FrameLimit.h>
-#include <misc/IlionDynamicMfg.h>
 #include "Reflex_Hooks.h"
 #include <Config.h>
-
-#include <nvapi/fakenvapi.h>
-#include <misc/IlionLatency.h>
 
 #include <proxies/Streamline_Proxy.h>
 
@@ -29,7 +24,6 @@ NvAPI_Status ReflexHooks::hkNvAPI_D3D_SetSleepMode(IUnknown* pDev, NV_SET_SLEEP_
     // Store for later so we can adjust the fps whenever we want
     memcpy(&_lastSleepParams, pSetSleepModeParams, sizeof(NV_SET_SLEEP_MODE_PARAMS));
     _lastSleepDev = pDev;
-    _gameSleepModeSeen = true;
 
     if (State::Instance().gameQuirks & GameQuirk::HitmanReflexHacks)
         _lastSetSleepThread = std::this_thread::get_id();
@@ -75,11 +69,6 @@ NvAPI_Status ReflexHooks::sendMarker(IUnknown* pDev, NV_LATENCY_MARKER_PARAMS* p
 NvAPI_Status ReflexHooks::hkNvAPI_D3D_SetLatencyMarker(IUnknown* pDev,
                                                        NV_LATENCY_MARKER_PARAMS* pSetLatencyMarkerParams)
 {
-    // ILION latency, observation only: times of the input sample, simulation start and Present markers, taken when
-    // this call returns (a latency reducer may sleep inside the SIMULATION_START marker)
-    IlionLatency::MarkerScope ilionMarker { pSetLatencyMarkerParams ? (uint32_t) pSetLatencyMarkerParams->markerType : 0u,
-                                            pSetLatencyMarkerParams ? (uint64_t) pSetLatencyMarkerParams->frameID : 0ull };
-
 #ifdef LOG_REFLEX_CALLS
     LOG_FUNC();
 #endif
@@ -425,7 +414,6 @@ NvAPI_Status ReflexHooks::hkNvAPI_Vulkan_SetSleepMode(HANDLE vkDevice,
     // Store for later so we can adjust the fps whenever we want
     memcpy(&_lastVkSleepParams, pSetSleepModeParams, sizeof(NV_VULKAN_SET_SLEEP_MODE_PARAMS));
     _lastVkSleepDev = vkDevice;
-    _gameVkSleepModeSeen = true;
 
     if (_minimumIntervalUs != 0)
         pSetSleepModeParams->minimumIntervalUs = _minimumIntervalUs;
@@ -515,17 +503,6 @@ void* ReflexHooks::getHookedReflex(unsigned int InterfaceId)
 // For updating information about Reflex hooks
 void ReflexHooks::update(bool fgActive, bool isVulkan)
 {
-    static float lastFps = 0;
-    static bool dynamicCapApplied = false;
-    const auto configuredFps = Config::Instance()->FramerateLimit.value_or_default();
-    // Undo our own override before early returns (for example when Reflex markers stop).
-    if (dynamicCapApplied && FrameLimit::outsideLimitFps() == configuredFps)
-    {
-        setFPSLimit(configuredFps);
-        lastFps = configuredFps;
-        dynamicCapApplied = false;
-    }
-
     // We can still use just the markers to limit the fps with Reflex disabled
     // But need to fallback in case a game stops sending them for some reason
     _updatesWithoutMarker++;
@@ -563,6 +540,7 @@ void ReflexHooks::update(bool fgActive, bool isVulkan)
         State::Instance().reflexLimitsFps = false;
     }
 
+    static float lastFps = 0;
     static bool lastReflexLimitsFps = State::Instance().reflexLimitsFps;
 
     // Reset required when toggling Reflex
@@ -576,8 +554,8 @@ void ReflexHooks::update(bool fgActive, bool isVulkan)
     if (!State::Instance().reflexLimitsFps)
         return;
 
-    float currentFps = FrameLimit::outsideLimitFps(); // a target cap is held by OptiScaler's limiter (FG_Hooks), which knows the multiplier
-    dynamicCapApplied = currentFps != configuredFps; // a target cap of any FG provider (IlionDynamicMfg::CapFps)
+    // The FPS limit, or XeFG's Dynamic MFG target while it runs as a cap
+    float currentFps = FrameLimit::targetFps();
     static uint8_t lastFgNumFramesToGenerate = 0;
 
     if (lastFgNumFramesToGenerate != _FgNumFramesToGenerate)
@@ -639,17 +617,6 @@ void ReflexHooks::setFPSLimit(float fps)
             temp.minimumIntervalUs = _minimumIntervalUs;
         o_NvAPI_Vulkan_SetSleepMode(vkDevice, &temp);
     }
-}
-
-std::optional<bool> ReflexHooks::gameLowLatencyRequest()
-{
-    if (_gameSleepModeSeen)
-        return _lastSleepParams.bLowLatencyMode != 0;
-
-    if (_gameVkSleepModeSeen)
-        return _lastVkSleepParams.bLowLatencyMode != 0;
-
-    return std::nullopt;
 }
 
 void ReflexHooks::deviceDestroyed(void* device)

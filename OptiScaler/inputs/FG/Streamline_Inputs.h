@@ -1,7 +1,6 @@
 #pragma once
 #include "SysUtils.h"
 #include <sl.h>
-#include <vulkan/vulkan.h>
 #include <sl_dlss_g.h>
 
 class IFGFeature;
@@ -32,7 +31,6 @@ class Sl_Inputs
   public:
     bool setConstants(const sl::Constants& constants, uint32_t frameId);
     bool evaluateState();
-    bool reportVulkanResource(const sl::ResourceTag& tag, VkCommandBuffer command, uint32_t frameId); // ILION Vulkan bridge
     // cmdBuffer is ID3D12GraphicsCommandList* or VkCommandBuffer
     bool reportResource(const sl::ResourceTag& tag, void* cmdBuffer, uint32_t frameId);
     void reportTagState(const sl::ResourceTag& tag);

@@ -1,11 +1,10 @@
 #include "pch.h"
-#include <dlssnr/mochi/MochiProvider.h> // ILION 1.5.2
 #include <dlssnr/nvidia/NrNvidiaBridge.h> // optiscaler-renegado
 #include "Util.h"
+#include "NVNGX_Compat.h"
 #include "Config.h"
 
 #include "NVNGX_DLSS.h"
-#include "NVNGX_Compat.h"
 #include "NVNGX_Parameter.h"
 #include "proxies/Nvngx_Proxy.h"
 
@@ -28,8 +27,6 @@
 #include "detours/detours.h"
 #include <ankerl/unordered_dense.h>
 #include <misc/IdentifyGpu.h>
-#include <misc/FrameLimit.h>
-#include <misc/IlionDynamicMfg.h>
 
 static ankerl::unordered_dense::map<unsigned int, ContextData<IFeature_Dx12>> Dx12Contexts;
 static std::unordered_map<unsigned int, NVSDK_NGX_Feature> HandleToFeature;
@@ -118,8 +115,6 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_Ext(unsigned long long InApp
 
             if (result == NVSDK_NGX_Result_Success)
                 NVNGXProxy::SetDx12Inited(true);
-            else if (State::Instance().dlssExternalBackend)
-                return result;
         }
         else
         {
@@ -205,8 +200,6 @@ NVSDK_NGX_Result NVSDK_NGX_D3D12_Init(unsigned long long InApplicationId,
 
             if (result == NVSDK_NGX_Result_Success)
                 NVNGXProxy::SetDx12Inited(true);
-            else if (State::Instance().dlssExternalBackend)
-                return result;
         }
     }
 
@@ -267,8 +260,6 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_ProjectID(const char* InProj
 
             if (result == NVSDK_NGX_Result_Success)
                 NVNGXProxy::SetDx12Inited(true);
-            else if (State::Instance().dlssExternalBackend)
-                return result;
         }
     }
 
@@ -300,10 +291,6 @@ NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_with_ProjectID(
 {
     LOG_FUNC();
     _clients.Add(_ReturnAddress());
-
-    if (State::Instance().dlssExternalBackend)
-        return NVSDK_NGX_D3D12_Init_ProjectID(InProjectId, InEngineType, InEngineVersion,
-                                               InApplicationDataPath, InDevice, InSDKVersion, InFeatureInfo);
 
     LOG_INFO("InProjectId: {0}", InProjectId);
     LOG_INFO("InEngineType: {0}", (int) InEngineType);
@@ -711,7 +698,6 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
     }
 
     // Assign handle
-    const bool allocatedHandle = *OutHandle == nullptr;
     if (*OutHandle == nullptr)
         *OutHandle = new NVSDK_NGX_Handle { handleId };
     else
@@ -730,18 +716,6 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
     }
     else
     {
-        // ILION: an external DLSS backend that fails is an error, never a silent FSR fallback
-        if (state.dlssExternalBackend && upscalerBackend == Upscaler::DLSS)
-        {
-            LOG_ERROR("External DLSS initialization failed; refusing FSR fallback");
-            if (shouldRestoreSigs)
-                D3D12Hooks::RestoreRoot(InCmdList);
-            D3D12Hooks::SetRootSignatureTracking(true);
-            Dx12Contexts.erase(handleId);
-            if (allocatedHandle) { delete *OutHandle; *OutHandle = nullptr; }
-            return NVSDK_NGX_Result_Fail;
-        }
-
         LOG_ERROR("Feature '{}' initialization failed", UpscalerDisplayName(upscalerBackend));
 
         if (!rayReconstruction)
@@ -1108,14 +1082,6 @@ static NVSDK_NGX_Result TryEvaluateOptiFeature(ID3D12GraphicsCommandList* InCmdL
 
     if (!feature->IsInited() && configuredBackend != Upscaler::FSR21)
     {
-        // ILION: an external DLSS backend that isn't initialized is an error, never a silent FSR fallback
-        if (state.dlssExternalBackend && cfg.Dx12Upscaler.value_or_default() == Upscaler::DLSS)
-        {
-            LOG_ERROR("External DLSS feature is not initialized; refusing FSR fallback");
-            D3D12Hooks::SetRootSignatureTracking(true);
-            return NVSDK_NGX_Result_Fail;
-        }
-
         LOG_WARN("Feature '{}' failed to initialize", feature->Name());
 
         if (rayReconstruction)
@@ -1149,7 +1115,6 @@ static NVSDK_NGX_Result TryEvaluateOptiFeature(ID3D12GraphicsCommandList* InCmdL
     bool evalSuccess = false;
     {
         ScopedSkipHeapCapture skip {};
-        DlssNr::Mochi::NoteEvaluate(); // ILION 1.5.2: a counter only (the game's rendered frames)
         // optiscaler-renegado: NVIDIA Neural Rendering before the upscaler, when chosen (the upscaler reads our copy)
         const auto nrSwap = NrNvBridge::BeforeUpscale(InCmdList, InParameters, feature);
 
@@ -1223,7 +1188,6 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
         int frameCount = 0;
         InParameters->Get("DLSSG.MultiFrameCount", &frameCount);
         State::Instance().SetDlssgDetectedInterpolationCount(frameCount);
-        State::Instance().dlssgFgLastEvaluateTick = GetTickCount64(); // ILION: ESTADO/FG card read the running DLSSG
 
         // MFG can evaluate once per generated frame, only the first one is a new game frame
         uint32_t frameIndex = 1;
@@ -1232,26 +1196,6 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
         if (state.activeFgInput == FGInput::NvngxFG && frameIndex <= 1)
             State::Instance().gameFrameRate.Present(Util::MillisecondsNow());
         ReflexHooks::setDlssgFrameCount(frameCount);
-
-        // ILION: Streamline evaluates once per generated frame, DLSSG.MultiFrameIndex 1..MultiFrameCount. A real frame
-        // is the first call: index 1, no index (2X, older Streamline), or an index that doesn't follow the last one (a
-        // sequence cut short by a multiplier change or a reset)
-        static uint32_t lastFrameIndex = 0;
-        frameIndex = 0;
-        const bool hasIndex = InParameters->Get("DLSSG.MultiFrameIndex", &frameIndex) == NVSDK_NGX_Result_Success;
-        const bool realFrame = !hasIndex || frameIndex <= 1 || frameIndex <= lastFrameIndex;
-        lastFrameIndex = hasIndex ? frameIndex : 0;
-
-        if (realFrame)
-        {
-            State::Instance().dlssgFgEvaluations++;
-
-            // ILION: the game's DLSSG (DLSS Enabler...) with a target cap is held here, once per real frame
-            // (FrameLimit::sleepExternalFg); then ILION Dynamic's controller sees this frame, its count and that
-            // sleep. It only picks the next count: Streamline is called later, outside this evaluation
-            const double slept = FrameLimit::sleepExternalFg(frameCount);
-            IlionDynamicMfg::ExternalRealFrame(frameCount, slept);
-        }
 
         float dlssgCameraNear = 0.0f;
         float dlssgCameraFar = 0.0f;

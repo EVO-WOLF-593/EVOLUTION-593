@@ -150,13 +150,6 @@ class InputCommon
     static uint64_t get_last_present_start_frame_id() { return last_present_start_frame_id; };
     static flag_set<LowLatencyInput> get_avaliable_inputs() { return avaliableInputs; };
     static LowLatencyMode active_output() { return activeOutput; }
-    // ILION 1.5: whether the active output's low latency is on right now (the game's request with the forced state
-    // applied), for the menu; false without an output
-    static bool low_latency_on()
-    {
-        auto tech = currently_active_tech.load();
-        return tech != nullptr && tech->is_enabled();
-    }
 
     // The active input's API, the swapchain's without one
     static API uses_api();

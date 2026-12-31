@@ -1,10 +1,8 @@
 #include "pch.h"
 
+#include <with_dx12/EvoVkBridge.h>
 #include <misc/renegado/SafeStart.h>
 #include "Vulkan_Hooks.h"
-#include <with_dx12/vk_with_dx12_sc.h>
-#include <with_dx12/vk_with_dx12_device.h>
-#include <inputs/FG/VkwDx12_Inputs.h>
 
 #include <Util.h>
 #include <Config.h>
@@ -16,7 +14,6 @@
 #include <proxies/KernelBase_Proxy.h>
 #include <upscalers/IFeature_Vk.h>
 #include <framegen/ffx/FSRFG_Vk.h>
-#include <framegen/evoswapchain/EvoSwapchain.h>
 #include <framegen/dlssg/DLSSG_Vk.h>
 #include <framegen/reprojection/Reprojection_Vk.h>
 #include <fsr4/FSR4DriverProviderVk.h>
@@ -85,13 +82,9 @@ static PFN_vkAcquireNextImage2KHR o_AcquireNextImage2KHR = nullptr;
 static PFN_vkSetHdrMetadataEXT o_SetHdrMetadataEXT = nullptr;
 static PFN_vkWaitForPresentKHR o_WaitForPresentKHR = nullptr;
 static PFN_vkWaitForPresent2KHR o_WaitForPresent2KHR = nullptr;
-
-// ILION: the XeFG Vulkan bridge (VkwDx12SC). The game's device gets the bridge's extensions, its swapchain is replaced
-// by one on a hidden window whose images reach XeFG through D3D12
-static VkDevice _bridgeDevice = VK_NULL_HANDLE;
-static VkPhysicalDevice _bridgePD = VK_NULL_HANDLE;
-static VkInstance _bridgeInstance = VK_NULL_HANDLE;
-static bool _bridgeReady = false;
+static PFN_vkGetSwapchainStatusKHR o_GetSwapchainStatusKHR = nullptr;                               // EVOLUTION-593
+static PFN_vkAcquireFullScreenExclusiveModeEXT o_AcquireFullScreenExclusiveModeEXT = nullptr; // EVOLUTION-593
+static PFN_vkReleaseFullScreenExclusiveModeEXT o_ReleaseFullScreenExclusiveModeEXT = nullptr; // EVOLUTION-593
 static PFN_vkGetInstanceProcAddr o_vkGetInstanceProcAddr = nullptr;
 static PFN_vkGetDeviceProcAddr o_vkGetDeviceProcAddr = nullptr;
 static PFN_vkEnumeratePhysicalDevices o_vkEnumeratePhysicalDevices = nullptr;
@@ -306,10 +299,117 @@ static bool EnableRadvCooperativeMatrix2()
     return setUnixEnv && setUnixEnv("radv_cooperative_matrix2_nv", "true") >= 0;
 }
 
+// EVOLUTION-593: calls the driver gets with the game's swapchain, and ours isn't one of its own
+static bool IsBridged(VkSwapchainKHR swapchain)
+{
+    auto bridge = dynamic_cast<EvoVkBridge*>(State::Instance().currentVkFG);
+    return bridge != nullptr && bridge->OwnsSwapchain(swapchain);
+}
+
+VALIDATE_HOOK(hkvkGetSwapchainStatusKHR, PFN_vkGetSwapchainStatusKHR)
+static VkResult hkvkGetSwapchainStatusKHR(VkDevice device, VkSwapchainKHR swapchain)
+{
+    return IsBridged(swapchain) ? VK_SUCCESS : o_GetSwapchainStatusKHR(device, swapchain);
+}
+
+VALIDATE_HOOK(hkvkAcquireFullScreenExclusiveModeEXT, PFN_vkAcquireFullScreenExclusiveModeEXT)
+static VkResult hkvkAcquireFullScreenExclusiveModeEXT(VkDevice device, VkSwapchainKHR swapchain)
+{
+    return IsBridged(swapchain) ? VK_SUCCESS : o_AcquireFullScreenExclusiveModeEXT(device, swapchain);
+}
+
+VALIDATE_HOOK(hkvkReleaseFullScreenExclusiveModeEXT, PFN_vkReleaseFullScreenExclusiveModeEXT)
+static VkResult hkvkReleaseFullScreenExclusiveModeEXT(VkDevice device, VkSwapchainKHR swapchain)
+{
+    return IsBridged(swapchain) ? VK_SUCCESS : o_ReleaseFullScreenExclusiveModeEXT(device, swapchain);
+}
+
+// EVOLUTION-593: RivaTuner (MSI Afterburner) and other overlays count and draw in the game's vkQueuePresentKHR, where only the
+// real frames are. With the bridge all of them come out through a DirectX 12 present, which the overlays see too: the game's
+// present then comes to us without going through theirs, nor through hkvkQueuePresentKHR, which RivaTuner changes. Without the bridge nothing changes
+static PFN_vkQueuePresentKHR _presentAsAsked = nullptr;    // what the game got from vkGet...ProcAddr
+static PFN_vkQueuePresentKHR _presentAsImported = nullptr; // what was in its import table
+
+static VkResult PresentToBridge(VkQueue queue, const VkPresentInfoKHR* pPresentInfo, IFGFeature_Vk* fg);
+static void ReadUpscalerTimes();
+
+static bool PresentsToBridge(const VkPresentInfoKHR* info)
+{
+    return info != nullptr && info->swapchainCount == 1 && o_QueuePresentKHR != nullptr && IsBridged(info->pSwapchains[0]);
+}
+
+static VkResult VKAPI_CALL GamePresentAsked(VkQueue queue, const VkPresentInfoKHR* info)
+{
+    if (!PresentsToBridge(info))
+        return _presentAsAsked(queue, info);
+
+    ReadUpscalerTimes();
+    return PresentToBridge(queue, info, State::Instance().currentVkFG);
+}
+
+static VkResult VKAPI_CALL GamePresentImported(VkQueue queue, const VkPresentInfoKHR* info)
+{
+    if (!PresentsToBridge(info))
+        return _presentAsImported(queue, info);
+
+    ReadUpscalerTimes();
+    return PresentToBridge(queue, info, State::Instance().currentVkFG);
+}
+
+// Only for the game and its Streamline: the overlays ask for the function to change it, and must get the real one
+static PFN_vkVoidFunction GamePresentFunction(const char* pName, PFN_vkVoidFunction orgFunc, void* returnAddress)
+{
+    if (std::strcmp(pName, "vkQueuePresentKHR") != 0 || State::Instance().vulkanSkipHooks)
+        return nullptr;
+
+    const auto caller = Util::GetCallerModule(returnAddress);
+    if (caller == nullptr || State::Instance().IsOptiStreamlineModule(caller) ||
+        (caller != GetModuleHandleW(nullptr) && _wcsicmp(Util::ModulePath(caller).filename().c_str(), L"sl.interposer.dll") != 0))
+        return nullptr;
+
+    // Two devices with different functions: only the first is redirected
+    if (_presentAsAsked != nullptr && _presentAsAsked != (PFN_vkQueuePresentKHR) orgFunc)
+        return nullptr;
+
+    _presentAsAsked = (PFN_vkQueuePresentKHR) orgFunc;
+    return (PFN_vkVoidFunction) GamePresentAsked;
+}
+
+static void RedirectImportedPresent()
+{
+    static bool fromVulkan = false;
+    if (_presentAsImported != nullptr)
+        return;
+
+    DetourEnumerateImportsEx(
+        GetModuleHandleW(nullptr), nullptr,
+        [](PVOID, HMODULE, LPCSTR file) -> BOOL
+        {
+            fromVulkan = file != nullptr && _stricmp(file, "vulkan-1.dll") == 0;
+            return TRUE;
+        },
+        [](PVOID, DWORD, LPCSTR name, PVOID* function) -> BOOL
+        {
+            if (!fromVulkan || name == nullptr || function == nullptr || std::strcmp(name, "vkQueuePresentKHR") != 0)
+                return TRUE;
+
+            DWORD before = 0;
+            if (VirtualProtect(function, sizeof(PVOID), PAGE_READWRITE, &before))
+            {
+                _presentAsImported = (PFN_vkQueuePresentKHR) *function;
+                *function = (PVOID) GamePresentImported;
+                VirtualProtect(function, sizeof(PVOID), before, &before);
+            }
+            return FALSE;
+        });
+}
+
 static void HookDevice(VkDevice InDevice)
 {
     if (o_CreateSwapchainKHR != nullptr || State::Instance().vulkanSkipHooks)
         return;
+
+    RedirectImportedPresent();
 
     LOG_FUNC();
 
@@ -322,6 +422,12 @@ static void HookDevice(VkDevice InDevice)
     o_SetHdrMetadataEXT = (PFN_vkSetHdrMetadataEXT) (vkGetDeviceProcAddr(InDevice, "vkSetHdrMetadataEXT"));
     o_WaitForPresentKHR = (PFN_vkWaitForPresentKHR) (vkGetDeviceProcAddr(InDevice, "vkWaitForPresentKHR"));
     o_WaitForPresent2KHR = (PFN_vkWaitForPresent2KHR) (vkGetDeviceProcAddr(InDevice, "vkWaitForPresent2KHR"));
+
+    o_GetSwapchainStatusKHR = (PFN_vkGetSwapchainStatusKHR) (vkGetDeviceProcAddr(InDevice, "vkGetSwapchainStatusKHR"));
+    o_AcquireFullScreenExclusiveModeEXT = (PFN_vkAcquireFullScreenExclusiveModeEXT) (vkGetDeviceProcAddr(
+        InDevice, "vkAcquireFullScreenExclusiveModeEXT"));
+    o_ReleaseFullScreenExclusiveModeEXT = (PFN_vkReleaseFullScreenExclusiveModeEXT) (vkGetDeviceProcAddr(
+        InDevice, "vkReleaseFullScreenExclusiveModeEXT"));
 
     if (o_CreateSwapchainKHR)
     {
@@ -358,6 +464,15 @@ static void HookDevice(VkDevice InDevice)
         if (o_WaitForPresent2KHR != nullptr)
             DetourAttach(&(PVOID&) o_WaitForPresent2KHR, hkvkWaitForPresent2KHR);
 
+        if (o_GetSwapchainStatusKHR != nullptr)
+            DetourAttach(&(PVOID&) o_GetSwapchainStatusKHR, hkvkGetSwapchainStatusKHR);
+
+        if (o_AcquireFullScreenExclusiveModeEXT != nullptr)
+            DetourAttach(&(PVOID&) o_AcquireFullScreenExclusiveModeEXT, hkvkAcquireFullScreenExclusiveModeEXT);
+
+        if (o_ReleaseFullScreenExclusiveModeEXT != nullptr)
+            DetourAttach(&(PVOID&) o_ReleaseFullScreenExclusiveModeEXT, hkvkReleaseFullScreenExclusiveModeEXT);
+
         auto detourResult = DetourTransactionCommit();
         if (detourResult != NO_ERROR)
         {
@@ -385,11 +500,12 @@ static IFGFeature_Vk* CreateFGFeature()
     if (state.currentVkFG != nullptr || !supportedInput)
         return state.currentVkFG;
 
-    // EVOLUTION-593: our generator is DX12, the frames go to it through the bridge
-    if (VkwDx12SC::Wanted() && VkwDx12SC::Evo())
-        return nullptr;
-
-    if (state.activeFgOutput == FGOutput::FSRFG)
+    // EVOLUTION-593: the game's Vulkan is shown through DirectX 12, where our generator is
+    if (state.activeFgOutput == FGOutput::FSRFG && state.activeFgInput == FGInput::Upscaler)
+    {
+        state.currentVkFG = new EvoVkBridge();
+    }
+    else if (state.activeFgOutput == FGOutput::FSRFG)
     {
         // Driver provided ML FG works without the FFX SDK
         FfxApiProxy::InitFfxVk();
@@ -674,14 +790,6 @@ static void hkvkDestroyDevice(VkDevice device, const VkAllocationCallbacks* pAll
 {
     LOG_FUNC();
 
-    if (device != VK_NULL_HANDLE && device == _bridgeDevice)
-    {
-        VkwDx12SC::DeviceDestroying(device);
-        _bridgeDevice = VK_NULL_HANDLE;
-        _bridgeReady = false;
-        VkwDx12SC::DeviceCapability(false);
-    }
-
     // Objects created on the device have to go before it
     if (device != VK_NULL_HANDLE)
     {
@@ -705,6 +813,10 @@ static void hkvkDestroyDevice(VkDevice device, const VkAllocationCallbacks* pAll
         ReflexHooks::deviceDestroyed(device);
         InputCommon::vk_device_destroyed(device);
         NVNGXVkDeviceDestroyed(device);
+
+        if (auto bridge = dynamic_cast<EvoVkBridge*>(State::Instance().currentVkFG); bridge != nullptr) // EVOLUTION-593
+            bridge->ReleaseDevice(device);
+
         FfxApiVkDeviceDestroyed(device);
         FSR2VkDeviceDestroyed(device);
         XeSSVkDeviceDestroyed(device);
@@ -777,9 +889,6 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
 
     VkResult result;
     bool timelineSemaphoresEnabled = false;
-    VkwDx12DeviceSetup bridgeSetup;
-    VkDeviceCreateInfo nativeInfo = localCreateInfo;
-    bool bridgeRequested = false;
     {
         VulkanDeviceFeatureState deviceFeatures(&localCreateInfo, getPhysicalDeviceFeatures2);
         VulkanDeviceFeatureState* featureState = nullptr;
@@ -790,47 +899,9 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
         VulkanSpoofing::hkvkCreateDevice(physicalDevice, &localCreateInfo, pAllocator, pDevice, featureState,
                                          requestedApiVersion);
 
-        // ILION: the XeFG Vulkan bridge adds its extensions after spoofing, the native create info is the fallback
-        if (fg == nullptr && !State::Instance().vulkanSkipHooks && !State::Instance().creatingD3DDevice &&
-            !IsDxgiBackedCaller(_ReturnAddress()))
-        {
-            ScopedSkipSpoofingGlobal skipSpoofing {};
-            VkwDx12SC::DeviceCapability(bridgeSetup.Probe(physicalDevice, o_vkGetPhysicalDeviceFeatures2));
-            nativeInfo = localCreateInfo;
-            bridgeRequested = VkwDx12SC::Wanted() && bridgeSetup.Prepare(localCreateInfo);
-
-            if (VkwDx12SC::Wanted() && !bridgeRequested)
-            {
-                LOG_WARN("XeFG Vulkan bridge unavailable for this device/feature chain; using native presentation");
-                VkwDx12SC::DeviceCapability(false);
-            }
-        }
-
         timelineSemaphoresEnabled = TimelineSemaphoresEnabled(&localCreateInfo);
 
         result = o_vkCreateDevice(physicalDevice, &localCreateInfo, pAllocator, pDevice);
-
-        if (result != VK_SUCCESS && bridgeRequested)
-        {
-            LOG_WARN("XeFG Vulkan bridge device preparation failed ({}); retrying the game's native device",
-                     (int) result);
-            localCreateInfo = nativeInfo;
-            timelineSemaphoresEnabled = TimelineSemaphoresEnabled(&localCreateInfo);
-            result = o_vkCreateDevice(physicalDevice, &localCreateInfo, pAllocator, pDevice);
-            bridgeRequested = false;
-            VkwDx12SC::DeviceCapability(false);
-        }
-    }
-
-    if (result == VK_SUCCESS && bridgeRequested)
-    {
-        _bridgeDevice = *pDevice;
-        _bridgePD = physicalDevice;
-        _bridgeInstance =
-            physicalDeviceInstance != VK_NULL_HANDLE ? physicalDeviceInstance : State::Instance().VulkanInstance;
-        _bridgeReady = true;
-        VkwDx12SC::DeviceCreated(*pDevice, &localCreateInfo);
-        HookDevice(*pDevice);
     }
 
     if (result == VK_SUCCESS && !State::Instance().creatingD3DDevice &&
@@ -941,24 +1012,8 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
     return result;
 }
 
-VALIDATE_HOOK(hkvkQueuePresentKHR, PFN_vkQueuePresentKHR)
-static VkResult hkvkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPresentInfo)
+static void ReadUpscalerTimes()
 {
-    auto fg = State::Instance().currentVkFG;
-
-    // FFX presents the real swapchain from its own queue
-    if (FromFGOutput(_ReturnAddress()) || (fg != nullptr && fg->OwnsQueue(queue)))
-        return FGOutputQueuePresent(queue, pPresentInfo);
-
-    // Overlays' presents aren't frames of the game
-    if (IsPassThroughPresent(pPresentInfo))
-    {
-        ScopedVulkanCreatingSC scopedVulkanCreatingSC {};
-        return o_QueuePresentKHR(queue, pPresentInfo);
-    }
-
-    LOG_FUNC();
-
     // Upscaler GPU time computation
     if (auto vkFeature = dynamic_cast<IFeature_Vk*>(State::Instance().currentFeature); vkFeature != nullptr)
     {
@@ -977,9 +1032,57 @@ static VkResult hkvkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPres
             }
         }
     }
+}
+
+// EVOLUTION-593: a present of the game through the bridge
+static VkResult PresentToBridge(VkQueue queue, const VkPresentInfoKHR* pPresentInfo, IFGFeature_Vk* fg)
+{
+    Hudfix_Vk::PresentStart();
+    MenuCommon::FGOutputPresents(false);
+
+    VkResult result;
+    {
+        ScopedFGCall fgCall {};
+        result = fg->QueuePresent(queue, pPresentInfo);
+    }
+
+    // Asks the game for a new swapchain with the present mode picked in the menu
+    if (State::Instance().vkPresentModeChanged && result == VK_SUCCESS)
+        result = VK_SUBOPTIMAL_KHR;
+
+    LOG_FUNC_RESULT(result);
+    return result;
+}
+
+VALIDATE_HOOK(hkvkQueuePresentKHR, PFN_vkQueuePresentKHR)
+static VkResult hkvkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPresentInfo)
+{
+    auto fg = State::Instance().currentVkFG;
+
+    // FFX presents the real swapchain from its own queue
+    if (FromFGOutput(_ReturnAddress()) || (fg != nullptr && fg->OwnsQueue(queue)))
+        return FGOutputQueuePresent(queue, pPresentInfo);
+
+    // Overlays' presents aren't frames of the game
+    if (IsPassThroughPresent(pPresentInfo))
+    {
+        ScopedVulkanCreatingSC scopedVulkanCreatingSC {};
+        return o_QueuePresentKHR(queue, pPresentInfo);
+    }
+
+    LOG_FUNC();
+
+    ReadUpscalerTimes();
 
     // dxvk/vkd3d-proton presents are handled by the DXGI swapchain
     const bool dxgiBacked = IsDxgiBackedCaller(_ReturnAddress());
+
+    // EVOLUTION-593: the DirectX 12 present inside does everything that is done here for a Vulkan one
+    const bool bridged = !dxgiBacked && pPresentInfo->swapchainCount == 1 && fg != nullptr &&
+                         dynamic_cast<EvoVkBridge*>(fg) != nullptr && fg->OwnsSwapchain(pPresentInfo->pSwapchains[0]);
+
+    if (bridged)
+        return PresentToBridge(queue, pPresentInfo, fg);
 
     if (!dxgiBacked)
     {
@@ -1018,15 +1121,7 @@ static VkResult hkvkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPres
     const bool fgPresent = !dxgiBacked && fg != nullptr && localPresentInfo.swapchainCount == 1 &&
                            fg->OwnsSwapchain(localPresentInfo.pSwapchains[0]);
 
-    // EVOLUTION-593: through the bridge the generated frames are shown by our DirectX 12 swapchain
-    bool evoShows = false;
-    if (!fgPresent && VkwDx12SC::Running() && VkwDx12SC::Evo())
-    {
-        auto bridgeFG = State::Instance().currentFG;
-        evoShows = bridgeFG != nullptr && bridgeFG->IsActive() && !bridgeFG->IsPaused();
-        EvoSwapchain::Shown = MenuCommon::FGOutputPresent;
-    }
-    MenuCommon::FGOutputPresents(evoShows || (fgPresent && fg->IsActive() && !fg->IsPaused()));
+    MenuCommon::FGOutputPresents(fgPresent && fg->IsActive() && !fg->IsPaused());
 
     if (fgPresent)
     {
@@ -1050,31 +1145,10 @@ static VkResult hkvkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPres
     ScopedVulkanCreatingSC scopedVulkanCreatingSC {};
     VkResult result;
 
-    // ILION: the XeFG Vulkan bridge presents one swapchain at a time through D3D12
-    bool bridgePresent = false;
-    if (!fgPresent && _bridgeReady)
-    {
-        for (uint32_t i = 0; localPresentInfo.swapchainCount > 1 && i < localPresentInfo.swapchainCount; ++i)
-        {
-            if (VkwDx12SC::OwnsSwapchain(localPresentInfo.pSwapchains[i]))
-            {
-                LOG_ERROR("XeFG Vulkan bridge requires one swapchain per present");
-                return VK_ERROR_OUT_OF_DATE_KHR;
-            }
-        }
-
-        bridgePresent =
-            localPresentInfo.swapchainCount == 1 && VkwDx12SC::OwnsSwapchain(localPresentInfo.pSwapchains[0]);
-    }
-
     if (fgPresent)
     {
         ScopedFGCall fgCall {};
         result = fg->QueuePresent(queue, &localPresentInfo);
-    }
-    else if (bridgePresent)
-    {
-        result = VkwDx12SC::QueuePresent(queue, &localPresentInfo);
     }
     else
     {
@@ -1086,10 +1160,9 @@ static VkResult hkvkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPres
         DeferredRelease::Process();
 
     // The limit counts presented frames, the FG output presents its generated frames from the game's present
-    // The bridge's limit is applied on its D3D12 present
-    if (!bridgePresent && !State::Instance().reflexLimitsFps && !InputCommon::can_limit_fps())
+    if (!State::Instance().reflexLimitsFps && !InputCommon::can_limit_fps())
         FrameLimit::sleep(fgPresent && fg->IsActive() && !fg->IsPaused());
-    if (!bridgePresent && State::Instance().DlssgDetectedInterpolationCount() == 0)
+    if (State::Instance().DlssgDetectedInterpolationCount() == 0)
         FrameLimit::sleepReal(); // EVOLUTION-593
 
     // A changed present mode override needs a new swapchain. Out of date from acquire crashes Enshrouded,
@@ -1266,21 +1339,6 @@ static VkResult hkvkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreateI
             fgSwapchain = fg->CreateSwapchain(device, pCreateInfo, pAllocator, pSwapchain);
         }
 
-        // ILION: the XeFG Vulkan bridge
-        if (!fgSwapchain && _bridgeReady && device == _bridgeDevice && pCreateInfo != nullptr && !dxgiBacked &&
-            VkwDx12SC::Wanted())
-        {
-            VkwDx12SC::Functions functions {};
-            functions.CreateWin32Surface = o_vkCreateWin32SurfaceKHR;
-            functions.CreateSwapchain = o_CreateSwapchainKHR;
-            functions.DestroySwapchain = o_DestroySwapchainKHR;
-            functions.GetSwapchainImages = o_GetSwapchainImagesKHR;
-            functions.QueuePresent = o_QueuePresentKHR;
-            fgSwapchain = VkwDx12SC::CreateSwapchain(device, _bridgePD, _bridgeInstance,
-                                                     VulkanHooks::SurfaceWindow(pCreateInfo->surface), pCreateInfo,
-                                                     pAllocator, functions, pSwapchain, result);
-        }
-
         if (!fgSwapchain)
         {
             // FG destroyed the old swapchain before failing
@@ -1318,7 +1376,10 @@ static VkResult hkvkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreateI
         State::Instance().vkPresentModeChanged = false;
 
         auto hwnd = VulkanHooks::SurfaceWindow(pCreateInfo->surface);
-        MenuOverlayVk::CreateSwapchain(device, _PD, _instance, hwnd != nullptr ? hwnd : _hwnd, pCreateInfo, pAllocator,
+
+        // EVOLUTION-593: with the bridge the menu is DirectX 12's
+        if (EvoVkBridge::Current() == nullptr)
+            MenuOverlayVk::CreateSwapchain(device, _PD, _instance, hwnd != nullptr ? hwnd : _hwnd, pCreateInfo, pAllocator,
                                        pSwapchain);
     }
 
@@ -1342,10 +1403,6 @@ static void hkvkDestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapchain, c
         VulkanHooks::ForgetLowLatencySwapchain(swapchain);
         MenuOverlayVk::DestroySwapchain(device, swapchain);
     }
-
-    // ILION: the XeFG Vulkan bridge's swapchain
-    if (swapchain != VK_NULL_HANDLE && VkwDx12SC::DestroySwapchain(device, swapchain, pAllocator))
-        return;
 
     if (auto fg = State::Instance().currentVkFG; fg != nullptr)
     {
@@ -1437,8 +1494,6 @@ static void hkvkSetHdrMetadataEXT(VkDevice device, uint32_t swapchainCount, cons
             ScopedFGCall fgCall {};
             fg->SetHdrMetadata(device, pSwapchains[i], &pMetadata[i]);
         }
-        else if (VkwDx12SC::OwnsSwapchain(pSwapchains[i]))
-            VkwDx12SC::SetHdrMetadata(pSwapchains[i], &pMetadata[i]);
         else
             o_SetHdrMetadataEXT(device, 1, &pSwapchains[i], &pMetadata[i]);
     }
@@ -1533,6 +1588,9 @@ PFN_vkVoidFunction hkvkGetInstanceProcAddr(VkInstance instance, const char* pNam
     if (auto direct = StreamlineSwapchainFunction(pName, _ReturnAddress()))
         return direct;
 
+    if (auto present = GamePresentFunction(pName, orgFunc, _ReturnAddress()))
+        return present;
+
     if (auto lowLatencyInput = LowLatencyInputHook(pName, orgFunc, _ReturnAddress()))
         return lowLatencyInput;
 
@@ -1576,6 +1634,9 @@ PFN_vkVoidFunction hkvkGetDeviceProcAddr(VkDevice device, const char* pName)
 
     if (auto direct = StreamlineSwapchainFunction(pName, _ReturnAddress()))
         return direct;
+
+    if (auto present = GamePresentFunction(pName, orgFunc, _ReturnAddress()))
+        return present;
 
     if (auto lowLatencyInput = LowLatencyInputHook(pName, orgFunc, _ReturnAddress()))
         return lowLatencyInput;
@@ -1699,15 +1760,6 @@ PFN_vkVoidFunction VulkanHooks::OriginalSwapchainFunction(const char* pName)
 
 void VulkanHooks::Hook(HMODULE vulkan1)
 {
-    // ILION 1.5: a game already presenting through DXGI (DX11/DX12) doesn't render with Vulkan; vulkan-1 loaded later
-    // is another module's (AMDLSS5's neural backend, an overlay). Hooking its instance and devices crashed it, so it
-    // is left as it is. dxvk/vkd3d load vulkan-1 before their DXGI swapchain exists and are hooked as before
-    if (const auto api = State::Instance().swapchainApi; vulkanModule == nullptr && (api == DX11 || api == DX12))
-    {
-        LOG_INFO("vulkan-1 loaded by another module in a {} game: not hooked", api == DX11 ? "DX11" : "DX12");
-        return;
-    }
-
     if (vulkanModule == nullptr)
         vulkanModule = vulkan1;
 

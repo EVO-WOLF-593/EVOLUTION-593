@@ -1,4 +1,5 @@
 #include "pch.h"
+#include <misc/EvoReShade.h>
 #include <misc/renegado/AjustesAparte.h>
 #include <misc/EvoPaths.h>
 #include "misc/renegado/SafeStart.h"
@@ -13,6 +14,7 @@
 #include "BuildInfo.h"
 #include "misc/GameConfigs.h"
 #include "plugins/PluginApi.h"
+#include "dlssnr/amd/EvoNrAmd.h"
 
 #include "proxies/Dxgi_Proxy.h"
 #include "proxies/Kernel32_Proxy.h"
@@ -42,30 +44,19 @@
 #include <hooks/Kernel_Hooks.h>
 #include <hooks/Gdi32_Hooks.h>
 #include <hooks/Wintrust_Hooks.h>
-#include <misc/IlionReShade.h>
 #include <hooks/Crypt32_Hooks.h>
 #include <hooks/Advapi32_Hooks.h>
 #include <hooks/Streamline_Hooks.h>
-#include <plugins/PluginApi.h>
-#include <framegen/nvngx/Nvngx_XeMfgXmx.h>
-#include <framegen/nvngx/Nvngx_FakeMichau.h>
 
 #include <nvapi/NvApiHooks.h>
 
 #include "spoofing/User32_Spoofing.h"
 
 #include <cwctype>
-#include <d3dkmthk.h>
-#pragma comment(lib, "gdi32.lib")
-#include <array>
-#include <regex>
-#include <fstream>
 #include <magic_enum.hpp>
 #include <version_check.h>
 #include <misc/IdentifyGpu.h>
 #include <misc/CrashDumps.h>
-#include <misc/IlionOpenRr.h>
-#include <dlssnr/mochi/MochiProvider.h> // ILION 1.5.2
 #include <sha1/sha1.hpp>
 
 static std::vector<HMODULE> _asiHandles;
@@ -227,368 +218,6 @@ static void RunAgilityUpgrade(HMODULE dx12Module)
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// ILION v1.4.1.3: NVIDIA MFG unlock. NVIDIA's DLSS FG answers "one generated frame" (2X) on RTX 40/30/20; ILION follows
-// that maximum (Streamline_Hooks), so the game's DLSS FG and the DLSSG replacements (XeMFG XMX, DLSSG-XeFG, ANR FG) stay
-// at 2X there. MFG-Unlocker (dashdogy, MIT) lifts it. ILION already ships it as the XeMFG variant
-// plugins\XeMFG\dashdogy-v<version>\MFGUnlocker.asi; here only its unlock is wanted, so it's loaded only where its own
-// XeMFG stays idle (its docs: XeMFG acts with FGOutput = XeFG, as the "MFGUnlocker" nvngx replacement, or standalone from
-// its menu) and never as a second copy.
-namespace
-{
-enum class NvidiaGen
-{
-    None,
-    Other,
-    Turing,
-    Ampere,
-    Ada,
-    Blackwell
-};
-
-const wchar_t* NvidiaGenName(NvidiaGen gen)
-{
-    switch (gen)
-    {
-    case NvidiaGen::Turing:
-        return L"RTX 20";
-    case NvidiaGen::Ampere:
-        return L"RTX 30";
-    case NvidiaGen::Ada:
-        return L"RTX 40";
-    case NvidiaGen::Blackwell:
-        return L"RTX 50";
-    case NvidiaGen::Other:
-        return L"other NVIDIA";
-    default:
-        return L"no NVIDIA";
-    }
-}
-
-NvidiaGen NvidiaGenOfDevice(uint32_t device)
-{
-    if (device >= 0x1E00 && device <= 0x1F7F)
-        return NvidiaGen::Turing; // TU102/TU104/TU106 (the GTX 16 TU116/TU117 are outside)
-    if (device >= 0x2200 && device <= 0x25FF)
-        return NvidiaGen::Ampere; // GA102-GA107
-    if (device >= 0x2680 && device <= 0x28FF)
-        return NvidiaGen::Ada; // AD102-AD107
-    if (device >= 0x2B00 && device <= 0x2FFF)
-        return NvidiaGen::Blackwell; // GB202-GB207
-    return NvidiaGen::Other;
-}
-
-// The adapters Windows has active right now (D3DKMT, gdi32: no DXGI or NVAPI, which DllMain can't use under the loader
-// lock; a removed card's registry keys stay behind, these don't). The unlock has to load before the game's Streamline
-// asks for the GPU's generation. With an RTX 50 present the answer is RTX 50 (nothing to unlock)
-NvidiaGen NvidiaGeneration(uint32_t& device)
-{
-    device = 0;
-    auto best = NvidiaGen::None;
-
-#ifdef ILION_LAB_FAKE_NVIDIA
-    // Lab builds only (never in a published build): ILION_LAB_NVIDIA_DEVICE=2684 pretends that GPU, to test the rules
-    if (wchar_t fake[16] {}; GetEnvironmentVariableW(L"ILION_LAB_NVIDIA_DEVICE", fake, 16) > 0)
-    {
-        device = static_cast<uint32_t>(wcstoul(fake, nullptr, 16));
-        return NvidiaGenOfDevice(device);
-    }
-#endif
-
-    D3DKMT_ENUMADAPTERS2 enumerate {};
-
-    if (D3DKMTEnumAdapters2(&enumerate) != 0 || enumerate.NumAdapters == 0)
-        return best;
-
-    std::vector<D3DKMT_ADAPTERINFO> adapters(enumerate.NumAdapters);
-    enumerate.pAdapters = adapters.data();
-
-    if (D3DKMTEnumAdapters2(&enumerate) != 0)
-        return best;
-
-    for (ULONG i = 0; i < enumerate.NumAdapters; i++)
-    {
-        D3DKMT_QUERY_DEVICE_IDS ids {};
-        D3DKMT_QUERYADAPTERINFO query {};
-        query.hAdapter = adapters[i].hAdapter;
-        query.Type = KMTQAITYPE_PHYSICALADAPTERDEVICEIDS;
-        query.pPrivateDriverData = &ids;
-        query.PrivateDriverDataSize = sizeof(ids);
-
-        if (D3DKMTQueryAdapterInfo(&query) == 0)
-            LOG_DEBUG("NVIDIA MFG unlock: active adapter {:04X}:{:04X}", ids.DeviceIds.VendorID, ids.DeviceIds.DeviceID);
-
-        if (ids.DeviceIds.VendorID == 0x10DE)
-        {
-            const auto gen = NvidiaGenOfDevice(ids.DeviceIds.DeviceID);
-
-            if (static_cast<int>(gen) > static_cast<int>(best))
-            {
-                best = gen;
-                device = ids.DeviceIds.DeviceID;
-            }
-        }
-
-        D3DKMT_CLOSEADAPTER close { adapters[i].hAdapter };
-        D3DKMTCloseAdapter(&close);
-    }
-
-    return best;
-}
-
-// The game's exe imports this dll (static or delay-loaded import)
-bool ExeImports(const char* dllName)
-{
-    const auto base = reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
-
-    if (base == nullptr)
-        return false;
-
-    const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-
-    if (dos->e_magic != IMAGE_DOS_SIGNATURE)
-        return false;
-
-    const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
-
-    if (nt->Signature != IMAGE_NT_SIGNATURE)
-        return false;
-
-    const auto& imports = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-
-    if (imports.VirtualAddress != 0)
-    {
-        for (auto entry = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + imports.VirtualAddress); entry->Name != 0;
-             entry++)
-        {
-            if (_stricmp(reinterpret_cast<const char*>(base + entry->Name), dllName) == 0)
-                return true;
-        }
-    }
-
-    const auto& delayed = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT];
-
-    if (delayed.VirtualAddress != 0)
-    {
-        for (auto entry = reinterpret_cast<const IMAGE_DELAYLOAD_DESCRIPTOR*>(base + delayed.VirtualAddress);
-             entry->DllNameRVA != 0; entry++)
-        {
-            if (_stricmp(reinterpret_cast<const char*>(base + entry->DllNameRVA), dllName) == 0)
-                return true;
-        }
-    }
-
-    return false;
-}
-
-// A file whose version resource says ProductName "MFG Unlocker" (a copy under any name: a proxy dll beside the exe or an
-// .asi). Read as bytes: loading it, even as data, could go through ILION's own LoadLibrary hooks
-bool IsMfgUnlockerFile(const std::filesystem::path& file)
-{
-    std::error_code ec;
-
-    if (!std::filesystem::is_regular_file(file, ec))
-        return false;
-
-    const auto length = std::filesystem::file_size(file, ec);
-
-    if (ec || length > 64ull * 1024 * 1024)
-        return false;
-
-    std::ifstream stream(file, std::ios::binary);
-
-    if (!stream)
-        return false;
-
-    const std::string bytes((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
-    const auto wide = [](std::string_view ascii)
-    {
-        std::string out;
-
-        for (char c : ascii)
-        {
-            out.push_back(c);
-            out.push_back('\0');
-        }
-
-        return out;
-    };
-    const auto key = wide("ProductName");
-    const auto value = wide("MFG Unlocker");
-
-    for (auto at = bytes.find(key); at != std::string::npos; at = bytes.find(key, at + 1))
-    {
-        // The value follows the key's terminating null and padding to a 4 byte boundary (UTF-16, so even offsets)
-        for (size_t skip = 2; skip <= 8; skip += 2)
-        {
-            if (bytes.compare(at + key.size() + skip, value.size(), value) == 0)
-                return true;
-        }
-    }
-
-    return false;
-}
-
-// Newest plugins\XeMFG\dashdogy-v<x.y.z>\MFGUnlocker.asi, from 1.7.1 on (the build tested with ILION on RTX 40)
-std::optional<std::filesystem::path> FindMfgUnlocker(const std::filesystem::path& pluginPath)
-{
-    std::optional<std::filesystem::path> best;
-    std::array<int, 3> bestVersion { 1, 7, 1 };
-    std::error_code ec;
-    const auto folder = pluginPath / L"XeMFG";
-
-    if (!std::filesystem::is_directory(folder, ec))
-        return best;
-
-    static const std::wregex pattern(LR"(^dashdogy-v?(\d+)\.(\d+)\.(\d+))", std::regex::icase);
-
-    for (const auto& entry : std::filesystem::directory_iterator(folder, ec))
-    {
-        std::wsmatch match;
-        const auto name = entry.path().filename().wstring();
-
-        if (!entry.is_directory(ec) || !std::regex_search(name, match, pattern))
-            continue;
-
-        std::array<int, 3> version {};
-
-        try
-        {
-            version = { std::stoi(match[1].str()), std::stoi(match[2].str()), std::stoi(match[3].str()) };
-        }
-        catch (const std::exception&)
-        {
-            continue;
-        }
-
-        const auto file = entry.path() / L"MFGUnlocker.asi";
-
-        if (version >= bestVersion && std::filesystem::is_regular_file(file, ec))
-        {
-            best = file;
-            bestVersion = version;
-        }
-    }
-
-    return best;
-}
-
-// The plugin to load for the unlock, or none (the reason goes to the log). asiToLoad: the .asi files LoadAsiPlugins is
-// about to load (a chosen dashdogy variant is MFG-Unlocker itself)
-std::optional<std::filesystem::path> NvidiaMfgUnlockPlugin(const std::filesystem::path& pluginPath,
-                                                           const std::vector<std::filesystem::path>& asiToLoad)
-{
-    const auto config = Config::Instance();
-    // Unset = auto (RTX 40). Not value_for_config(): that one reports a value equal to the default (false) as unset
-    const std::optional<bool> setting =
-        config->NvidiaMfgUnlock.has_value() ? std::optional<bool>(config->NvidiaMfgUnlock.value()) : std::nullopt;
-
-    if (setting.has_value() && !*setting)
-    {
-        LOG_INFO("NVIDIA MFG unlock: off (NvidiaMfgUnlock=false)");
-        return std::nullopt;
-    }
-
-    uint32_t device = 0;
-    const auto gen = NvidiaGeneration(device);
-
-    if (gen == NvidiaGen::None)
-        return std::nullopt; // AMD / Intel: nothing to do
-
-    const bool olderRtx = gen == NvidiaGen::Ampere || gen == NvidiaGen::Turing;
-    const bool wanted = gen == NvidiaGen::Ada || (setting.value_or(false) && olderRtx);
-
-    if (!wanted)
-    {
-        LOG_INFO(L"NVIDIA MFG unlock: not needed or not enabled on {} (device {:04X}){}", NvidiaGenName(gen), device,
-                 olderRtx ? L"; NvidiaMfgUnlock=true enables it (experimental there)" : L"");
-        return std::nullopt;
-    }
-
-    // Where its XeMFG would act, or another unlock is in charge
-    const auto input = config->FGInput.value_or_default();
-    const auto output = config->FGOutput.value_or_default();
-    const auto replacement = config->FGNvngxReplacement.value_or_default();
-    const bool dlssgRoute = input == FGInput::NvngxFG || output == FGOutput::DLSSG;
-    const bool fgReplacement =
-        dlssgRoute && (replacement == FGNvngxReplacement::XeMfgXmx || replacement == FGNvngxReplacement::FakeMichauXeFG ||
-                       replacement == FGNvngxReplacement::ApexFg);
-
-    if (dlssgRoute && replacement == FGNvngxReplacement::Arturs)
-    {
-        LOG_INFO("NVIDIA MFG unlock: not loaded, Artur's MFG enabler is the DLSSG replacement");
-        return std::nullopt;
-    }
-
-    if (!fgReplacement && (input == FGInput::XeFG || !(output == FGOutput::NoFG || output == FGOutput::DLSSG)))
-    {
-        LOG_INFO("NVIDIA MFG unlock: not loaded with the FG output {} (its XeMFG would run beside EVOLUTION-593's)",
-                 magic_enum::enum_name(output));
-        return std::nullopt;
-    }
-
-    if (ExeImports("vulkan-1.dll") && !ExeImports("d3d12.dll"))
-    {
-        LOG_INFO("NVIDIA MFG unlock: not loaded in a Vulkan game (DirectX 12 only)");
-        return std::nullopt;
-    }
-
-    const auto exeDir = Util::ExePath().parent_path();
-    std::error_code ec;
-
-    if (std::filesystem::exists(exeDir / L"dlssg_sm86.ini", ec) ||
-        std::filesystem::is_directory(exeDir / L"dlssg_sm86", ec))
-    {
-        LOG_INFO("NVIDIA MFG unlock: not loaded, DLSS for SM86 is installed in this game");
-        return std::nullopt;
-    }
-
-    // Never a second copy: a chosen dashdogy variant, an .asi of its own in plugins, or a proxy dll beside the exe
-    for (const auto& asi : asiToLoad)
-    {
-        if (IsMfgUnlockerFile(asi))
-        {
-            LOG_INFO(L"NVIDIA MFG unlock: MFG-Unlocker is already loaded from {}", asi.wstring());
-            return std::nullopt;
-        }
-    }
-
-    HMODULE self = nullptr;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       reinterpret_cast<LPCWSTR>(&NvidiaGenOfDevice), &self);
-    wchar_t selfPath[MAX_PATH] {};
-    GetModuleFileNameW(self, selfPath, MAX_PATH);
-
-    for (const auto name : { L"version.dll", L"winmm.dll", L"dinput8.dll", L"dbghelp.dll", L"dxgi.dll", L"d3d12.dll",
-                             L"d3d11.dll", L"wininet.dll", L"winhttp.dll", L"xinput1_3.dll", L"xinput1_4.dll" })
-    {
-        const auto file = exeDir / name;
-
-        if (std::filesystem::equivalent(file, std::filesystem::path(selfPath), ec))
-            continue;
-
-        if (IsMfgUnlockerFile(file))
-        {
-            LOG_INFO(L"NVIDIA MFG unlock: MFG-Unlocker is installed beside the game as {}", name);
-            return std::nullopt;
-        }
-    }
-
-    const auto plugin = FindMfgUnlocker(pluginPath);
-
-    if (!plugin.has_value())
-    {
-        LOG_WARN(L"NVIDIA MFG unlock: {} found, but no MFG-Unlocker 1.7.1 or newer in {}\\XeMFG\\dashdogy-v*: install "
-                 L"MFG-Unlocker 1.7.1 with EVOLUTION-593 Setup",
-                 NvidiaGenName(gen), pluginPath.wstring());
-        return std::nullopt;
-    }
-
-    LOG_INFO(L"NVIDIA MFG unlock: {} (device {:04X}), {}: loading {}", NvidiaGenName(gen), device,
-             fgReplacement ? L"with a DLSSG replacement" : L"DLSS FG", plugin->wstring());
-    return plugin;
-}
-} // namespace
 // Remembers the plugin for the menu
 static void RegisterLoadedAsi(const std::filesystem::path& path)
 {
@@ -605,37 +234,6 @@ static void RegisterLoadedAsi(const std::filesystem::path& path)
     state.loadedAsiPlugins.push_back({ name, version });
 }
 
-// ILION 1.5.0: OpenRR-ASI (Ray Reconstruction on Radeon, managed in Mejoras > Ray Reconstruction) is loaded when it is
-// in the plugins folder even with LoadAsiPlugins off: ILION Setup's recipe installs only its files, never the ini.
-// With LoadAsiPlugins on, LoadAsiPlugins() loads it with the rest
-static void LoadOpenRrAlone()
-{
-    const std::filesystem::path asi = std::filesystem::path(Config::Instance()->PluginPath.value_or(L"plugins")) / L"openrr-amd.asi";
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(asi, ec))
-        return;
-
-    HMODULE hMod = NtdllProxy::LoadLibraryExW_Ldr(asi.c_str(), NULL, 0);
-    if (hMod == nullptr)
-    {
-        LOG_WARN(L"OpenRR: could not load {}", asi.wstring());
-        return;
-    }
-
-    LOG_INFO(L"OpenRR: loaded {} (LoadAsiPlugins off; only this plugin)", asi.wstring());
-    _asiHandles.push_back(hMod);
-    {
-        std::scoped_lock lock(State::Instance().loadedAsiMutex);
-        State::Instance().loadedAsiPaths.push_back(asi.wstring());
-    }
-    RegisterLoadedAsi(asi);
-
-    if (auto init = (PFN_InitializeASI) KernelBaseProxy::GetProcAddress_()(hMod, "InitializeASI"); init != nullptr)
-        init();
-
-    PluginApi::InitPlugin(hMod, (PFN_OptiPluginInit) KernelBaseProxy::GetProcAddress_()(hMod, OPTI_PLUGIN_INIT_NAME), asi);
-}
-
 void LoadAsiPlugins()
 {
     std::filesystem::path pluginPath(Config::Instance()->PluginPath.value_or(L"plugins"));
@@ -643,127 +241,11 @@ void LoadAsiPlugins()
 
     LOG_DEBUG(L"Checking {} for *.asi", folderPath);
 
-    // Neural Rendering on Radeon is not in this folder: it loads also in the games that have no plugins
-    if (!std::filesystem::exists(pluginPath) && !DlssNr::Mochi::Chosen())
+    if (!std::filesystem::exists(pluginPath))
         return;
-
-    // ILION 1.5.1: no XeMFG variant in the ini (auto) and the Clasica folder installed: Clasica, as the 1.4.1.2 ini had it.
-    // 1.5.0's ini left it on auto, which loaded no variant: XeFG stayed at 2X and the variant selector was empty
-    if (!Config::Instance()->XeMfgVariant.has_value())
-    {
-        std::error_code ec;
-        if (std::filesystem::is_directory(pluginPath / L"XeMFG" / L"Clasica", ec))
-        {
-            Config::Instance()->XeMfgVariant.set_volatile_value(L"Clasica");
-            LOG_INFO("XeMFG variant not set: Clasica");
-        }
-    }
-
-    // ILION: XeMFG variants live in plugins/XeMFG/<variant>/. Only the chosen one is loaded, after the plugins of the
-    // folder itself, and a plugin of the same file name in the folder itself is then left out: never two copies
-    const auto lowerName = [](std::wstring name)
-    {
-        std::transform(name.begin(), name.end(), name.begin(), [](wchar_t c) { return std::towlower(c); });
-        return name;
-    };
-
-    std::vector<std::filesystem::directory_entry> variantEntries;
-    std::vector<std::wstring> variantNames;
-
-    // ILION v1.4.0: XeMFG XMX (realdody) as the DLSSG replacement is another implementation of the same technique (its
-    // XeFG port comes from MFG-Unlocker): no XeMFG variant with it, never two in one process. The choice stays in the
-    // config
-    // ILION v1.4.1.2: FakeMichau's DLSSG-XeFG is the same technique (XeSS FG past 2X/4X through a DLSSG replacement):
-    // the same rule. The XeMFG variants serve ILION's XeFG output, which is never active with a DLSSG replacement
-    const bool xmxReplacement = Nvngx_XeMfgXmx::InUse();
-    const bool fakeMichauReplacement = Nvngx_FakeMichau::InUse();
-    if (const auto variant = Config::Instance()->XeMfgVariant.value_or(L""); !variant.empty() && xmxReplacement)
-    {
-        LOG_INFO(L"XeMFG XMX selected: XeMFG variant {} not loaded", variant);
-    }
-    else if (const auto variant = Config::Instance()->XeMfgVariant.value_or(L""); !variant.empty() && fakeMichauReplacement)
-    {
-        LOG_INFO(L"DLSSG-XeFG selected: XeMFG variant {} not loaded", variant);
-    }
-    else if (const auto variant = Config::Instance()->XeMfgVariant.value_or(L""); !variant.empty())
-    {
-        const auto variantFolder = pluginPath / L"XeMFG" / variant;
-        std::error_code ec;
-
-        if (std::filesystem::is_directory(variantFolder, ec))
-        {
-            for (const auto& entry : std::filesystem::directory_iterator(variantFolder, ec))
-            {
-                if (entry.is_regular_file() && lowerName(entry.path().extension().wstring()) == L".asi")
-                {
-                    variantEntries.push_back(entry);
-                    variantNames.push_back(lowerName(entry.path().filename().wstring()));
-                }
-            }
-
-            LOG_INFO(L"XeMFG variant {}: {} plugin(s)", variant, variantEntries.size());
-        }
-        else
-        {
-            LOG_WARN(L"XeMFG variant folder not found: {}", variantFolder.wstring());
-        }
-    }
-
-    std::vector<std::filesystem::directory_entry> entries;
 
     std::error_code noFolder;
     for (const auto& entry : std::filesystem::directory_iterator(folderPath, noFolder))
-    {
-        if (entry.is_regular_file() &&
-            std::find(variantNames.begin(), variantNames.end(), lowerName(entry.path().filename().wstring())) != variantNames.end())
-        {
-            LOG_INFO(L"Left out for the XeMFG variant: {}", entry.path().wstring());
-            continue;
-        }
-
-        entries.push_back(entry);
-    }
-
-    entries.insert(entries.end(), variantEntries.begin(), variantEntries.end());
-
-    // ILION v1.4.1.3: MFG-Unlocker's NVIDIA MFG unlock on RTX 40 (RTX 30/20 when enabled), loaded with the rest
-    {
-        std::vector<std::filesystem::path> asiToLoad;
-
-        for (const auto& entry : entries)
-        {
-            if (entry.is_regular_file() && lowerName(entry.path().extension().wstring()) == L".asi")
-                asiToLoad.push_back(entry.path());
-        }
-
-        if (const auto unlock = NvidiaMfgUnlockPlugin(pluginPath, asiToLoad); unlock.has_value())
-            entries.emplace_back(*unlock);
-    }
-
-    // ILION 1.5.2: Mochizuki is ILION's provider, never a loose plugin. Copies of dlssnr-amd.asi in the plugins
-    // folder (a stand-alone install) are left out; when chosen ([DlssNr] NrBackend=mochi) ILION loads the original
-    // plugin from ILION\NR\Mochizuki\<version>\ after putting its data and settings in place
-    {
-        const auto isMochi = [&](const std::filesystem::directory_entry& e)
-        { return lowerName(e.path().filename().wstring()) == L"dlssnr-amd.asi"; };
-        for (const auto& e : entries)
-            if (isMochi(e))
-                LOG_INFO(L"Left out (Mochizuki loads from EVOLUTION-593\\NR\\Mochizuki): {}", e.path().wstring());
-        entries.erase(std::remove_if(entries.begin(), entries.end(), isMochi), entries.end());
-        if (DlssNr::Mochi::Chosen())
-        {
-            if (const auto asi = DlssNr::Mochi::PrepareBeforeLoad(); asi.has_value())
-                entries.emplace_back(*asi);
-            else
-                LOG_WARN("Mochizuki not loaded: {}", DlssNr::Mochi::LastError());
-        }
-        else
-        {
-            DlssNr::Mochi::ReleaseWhenNotChosen();
-        }
-    }
-
-    for (const auto& entry : entries)
     {
         if (!entry.is_regular_file())
             continue;
@@ -783,12 +265,10 @@ void LoadAsiPlugins()
                 continue;
             }
 
-            // ILION 1.5.2: only the versioned copy is in the list (see above)
-            const bool mochiAsi = fileName == L"dlssnr-amd.asi";
+            if (fileName == L"dlssnr-amd.asi")
+                EvoNrAmd::BeforeLoad();
 
             HMODULE hMod = NtdllProxy::LoadLibraryExW_Ldr(entry.path().c_str(), NULL, 0);
-            if (mochiAsi)
-                DlssNr::Mochi::NoteLoaded(hMod);
 
             if (hMod != nullptr && fileName == L"mfgunlocker.asi")
                 LOG_INFO("MFG Unlocker settings file handled by a thread of its own: {} of 4 functions", RenAjustesAparte::Install(hMod));
@@ -797,10 +277,6 @@ void LoadAsiPlugins()
             {
                 LOG_INFO(L"Loaded: {}", entry.path().wstring());
                 _asiHandles.push_back(hMod);
-                {
-                    std::scoped_lock lock(State::Instance().loadedAsiMutex);
-                    State::Instance().loadedAsiPaths.push_back(entry.path().wstring());
-                }
 
                 auto init = (PFN_InitializeASI) KernelBaseProxy::GetProcAddress_()(hMod, "InitializeASI");
                 auto patchResult = (PFN_PatchResult) KernelBaseProxy::GetProcAddress_()(hMod, "PatchResult");
@@ -810,7 +286,6 @@ void LoadAsiPlugins()
                 if (init != nullptr)
                     init();
 
-                // ILION v1.4.0: OptiScaler v10's plugin API, right after InitializeASI
                 PluginApi::InitPlugin(
                     hMod, (PFN_OptiPluginInit) KernelBaseProxy::GetProcAddress_()(hMod, OPTI_PLUGIN_INIT_NAME),
                     entry.path());
@@ -875,10 +350,6 @@ void LoadAsiPlugins()
                                 (PFN_PatchResult) KernelBaseProxy::GetProcAddress_()(hMod, "PatchResult");
 
                             RegisterLoadedAsi(entry.path());
-                            {
-                                std::scoped_lock lock(State::Instance().loadedAsiMutex);
-                                State::Instance().loadedAsiPaths.push_back(entry.path().wstring());
-                            }
 
                             if (init != nullptr)
                                 init();
@@ -970,16 +441,51 @@ static void LoadInjectedDlls()
     {
         auto rsFile = Util::ReShadePath();
         SetEnvironmentVariableW(L"RESHADE_DISABLE_LOADING_CHECK", L"1");
+        // Its setup can put another one in every Vulkan game. Only ours: it draws where the generated frames are shown
+        SetEnvironmentVariableW(L"DISABLE_VK_LAYER_reshade_1", L"1");
 
         State::EnableServeOriginal(201);
         reshadeModule = NtdllProxy::LoadLibraryExW_Ldr(rsFile.c_str(), NULL, 0);
         State::DisableServeOriginal(201);
 
         LOG_INFO("Loading {}, result: {:X}", rsFile.filename().string(), (size_t) reshadeModule);
+        EvoReShade::Attach();
     }
 }
 
 DWORD WINAPI getGpuInfo(LPVOID hModuleVoid);
+
+// EVOLUTION-593: loaded in the middle of the start (Control's launcher does it) there is no entry to hook, ReShade is in before
+// the card is known, and finding it out on a thread while the game creates its device leaves the two waiting for each other.
+// It is done on the game's thread instead, right after its first factory, when it holds nothing of ReShade's
+static std::recursive_timed_mutex _lateGpuMutex;
+static std::atomic<bool> _lateGpuDone = false;
+
+static void RunLateGpuInfo()
+{
+    static bool running = false; // detecting creates a factory, which comes back here
+
+    if (_lateGpuDone)
+        return;
+
+    std::unique_lock lock(_lateGpuMutex, std::chrono::seconds(5));
+    if (!lock || _lateGpuDone || running)
+        return;
+
+    running = true;
+    getGpuInfo(GetDllNameWModule(&dx12NamesW));
+    _lateGpuDone = true;
+}
+
+// A game without DXGI factories of its own
+static DWORD WINAPI LateGpuInfoFallback(LPVOID)
+{
+    for (int i = 0; i < 30 && !_lateGpuDone; ++i)
+        Sleep(100);
+
+    RunLateGpuInfo();
+    return 0;
+}
 
 typedef int(WINAPI* PFN_ExeEntry)(PVOID);
 static PFN_ExeEntry o_ExeEntry = nullptr;
@@ -1678,7 +1184,7 @@ static void CheckWorkingMode()
 
     // NVAPI
     // Doesn't seem to like GetModuleHandle for some reason, so call our load to make sure
-    if (!State::Instance().dlssExternalBackend && GetDllNameWModule(&nvapiNamesW) != nullptr)
+    if (GetDllNameWModule(&nvapiNamesW) != nullptr)
     {
         // This hooks nvapi as well when possible
         auto nvapi64 = LibraryLoadHooks::LoadNvApi();
@@ -1903,7 +1409,7 @@ static void CheckWorkingMode()
     if (_staticLoad && ShouldLoadForLuma())
         HookExeEntry();
 
-    // EVOLUTION-593: no update check; this build never asks GitHub for a newer OptiScaler or ILION release
+    // EVOLUTION-593: no update check; this build never asks GitHub for a newer OptiScaler release
 
     return;
 }
@@ -2103,28 +1609,14 @@ static void CheckQuirks(bool isNvidia)
         }
     }
 
-    // if (!Config::Instance()->DxgiFactoryWrapping.has_value() && Config::Instance()->LoadReShade.value_or_default() &&
-    //     quirks & GameQuirk::CreateD3D12DeviceForLuma && State::Instance().activeFgInput != FGInput::NoFG &&
-    //     State::Instance().activeFgInput != FGInput::NvngxFG)
-    //{
-    //     Config::Instance()->DxgiFactoryWrapping.set_volatile_value(true);
-    //     State::Instance().detectedQuirks.push_back("Factory wrapping enabled due to delayed ReShade + FG");
-    //     LOG_INFO("Factory wrapping enabled due to delayed ReShade + FG");
-    // }
-
-    // ILION v1.3.1: ReShade loaded by OptiScaler ([Plugins] LoadReShade) with an FG output that makes its own swapchain
-    // (XeFG, FSR FG). With the DXGI factory hooked, ReShade wraps the swapchain the game gets, the FG's own, and the
-    // first present ended in an access violation (Dawnwalker, RX 7900 XTX, every launch: XeFG in the D3D12 driver, then
-    // E_ABORT from Streamline; OptiFG + FSR FG in D3D12Core, called from ReShade). With the factory wrapped, ReShade
-    // wraps the swapchain the FG creates for itself, under the interpolation, and the game starts (startup trials in
-    // the same game: XeFG with DLSSG / OptiFG input, FSR FG with DLSSG / OptiFG input). Only when the user didn't choose
+    // EVOLUTION-593: what the generator records and the queue it goes to have to be both ReShade's or both the real ones, only
+    // so with the wrapped factory
     if (!Config::Instance()->DxgiFactoryWrapping.has_value() && Config::Instance()->LoadReShade.value_or_default() &&
-        (State::Instance().activeFgOutput == FGOutput::XeFG || State::Instance().activeFgOutput == FGOutput::FSRFG) &&
-        State::Instance().activeFgInput != FGInput::NoFG)
+        State::Instance().activeFgInput != FGInput::NoFG && State::Instance().activeFgInput != FGInput::NvngxFG)
     {
         Config::Instance()->DxgiFactoryWrapping.set_volatile_value(true);
-        State::Instance().detectedQuirks.push_back("Factory wrapping enabled: ReShade (LoadReShade) with XeFG / FSR FG");
-        LOG_INFO("Factory wrapping enabled: ReShade (LoadReShade) with XeFG / FSR FG");
+        State::Instance().detectedQuirks.push_back("Factory wrapping enabled due to ReShade + FG");
+        LOG_INFO("Factory wrapping enabled due to ReShade + FG");
     }
 
     if (Config::Instance()->LoadSpecialK.value_or_default() && State::Instance().activeFgInput != FGInput::NoFG &&
@@ -2199,27 +1691,7 @@ void CheckMemoryForProxies()
 
     XeSSProxy::InitXeSS();
     XeSSProxy::InitXeSSDx11();
-    // ILION v1.4.1: OptiScaler\libxess_fg.dll (1.3.1.78) for ILION's XeFG output and its XeMFG variants. With XeMFG XMX
-    // in use, the 1.3.4 of its own folder instead, preloaded here the same way: realdody then finds that module (its
-    // folder is the first place it looks), one libxess_fg in the process. Its XeFG context failed on AMD when realdody
-    // loaded the library itself later
-    if (Nvngx_XeMfgXmx::InUse())
-    {
-        if (const auto xmx = Nvngx_XeMfgXmx::FindInstall(); !xmx.dll.empty() && xmx.libxessFg)
-            XeFGProxy::InitXeFG(xmx.dll.parent_path().wstring());
-    }
-    // ILION v1.4.1.2: DLSSG-XeFG uses first the libxess_fg.dll next to its own DLL, loaded by full path. When that copy
-    // exists it is the one preloaded here, so the process holds a single libxess_fg (the cause of XeMFG XMX's
-    // "Failed to create heap"); without it, OptiScaler's own copy as before, which DLSSG-XeFG then finds
-    else if (const auto fakeMichau = Nvngx_FakeMichau::InUse() ? Nvngx_FakeMichau::FindDll() : std::filesystem::path {};
-             !fakeMichau.empty() && std::filesystem::is_regular_file(fakeMichau.parent_path() / L"libxess_fg.dll"))
-    {
-        XeFGProxy::InitXeFG(fakeMichau.parent_path().wstring());
-    }
-    else
-    {
-        XeFGProxy::InitXeFG();
-    }
+    XeFGProxy::InitXeFG();
     XeLLProxy::InitXeLL();
     XeFGInputs::Hook(gameXeFG);
 
@@ -2332,9 +1804,9 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 
         PrepareLogger();
 
-        spdlog::warn("{0} loaded, EVOLUTION-593 v{1}", BuildInfo::ProductName(), BuildInfo::IlionVersion());
+        spdlog::warn("{0} loaded, EVOLUTION-593 v{1}", BuildInfo::ProductName(), EVO_VERSION_STR);
         spdlog::warn("---------------------------------");
-        spdlog::warn("Free software (GPL-3.0), based on ILION and OptiScaler");
+        spdlog::warn("Free software (GPL-3.0), based on OptiScaler: https://github.com/optiscaler/OptiScaler");
         spdlog::warn("If you paid for these files, you've been scammed!");
         spdlog::warn("DO NOT USE IN MULTIPLAYER GAMES");
         spdlog::info("");
@@ -2547,33 +2019,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             return nvidiaDetected;
         };
 
-        // Opt in only to a configured, versioned Windows d4r backend. The
-        // marker performs no HIP/NGX initialization under DLL_PROCESS_ATTACH.
-        // GPU support is still checked by its public NGX requirements API.
-        if (Config::Instance()->DLSSEnabled.value_or_default() &&
-            Config::Instance()->DLSSAllowExternalBackend.value_or_default() &&
-            Config::Instance()->NvngxPath.has_value())
-        {
-            auto backendPath = std::filesystem::path(Config::Instance()->NvngxPath.value()) / L"_nvngx.dll";
-            if (backendPath.is_absolute())
-            {
-                auto module = NtdllProxy::LoadLibraryExW_Ldr(backendPath.c_str(), nullptr,
-                    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-                if (module)
-                {
-                    using BackendVersion = unsigned (*)();
-                    auto version = reinterpret_cast<BackendVersion>(
-                        KernelBaseProxy::GetProcAddress_()(module, "d4r_WindowsBackendVersion"));
-                    State::Instance().dlssExternalBackend = version && version() == 1;
-                    NtdllProxy::FreeLibrary_Ldr(module);
-                }
-            }
-            if (State::Instance().dlssExternalBackend)
-                spdlog::info("Validated external Windows d4r DLSS backend; retaining physical GPU identity");
-            else
-                spdlog::error("AllowExternalBackend requires an absolute NvngxPath containing Windows d4r ABI 1");
-        }
-        bool possibleNvidia = !State::Instance().dlssExternalBackend && isNvidiaViaNvapi();
+        bool possibleNvidia = isNvidiaViaNvapi();
         IdentifyGpu::setNvidiaHint(possibleNvidia);
 
         // Quirks can extend the DLL search
@@ -2641,8 +2087,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         State::Instance().NVNGX_DLSSG_Path = findDll(L"nvngx_dlssg.dll");
 
         // Not 100% accurate for Nvidia cards without DLSS
-        if (Config::Instance()->DLSSEnabled.value_or_default() &&
-            (possibleNvidia || State::Instance().dlssExternalBackend))
+        if (Config::Instance()->DLSSEnabled.value_or_default() && possibleNvidia)
         {
             if (State::Instance().NVNGX_DLSS_Path.has_value())
             {
@@ -2698,13 +2143,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         {
             spdlog::info("");
             LoadAsiPlugins();
-            // ILION 1.5.0: OpenRR's own menu off before any key can open it (its settings are in ILION)
-            IlionOpenRr::EarlyTakeover();
-        }
-        else
-        {
-            LoadOpenRrAlone();
-            IlionOpenRr::EarlyTakeover();
         }
 
         if (!Config::Instance()->DxgiSpoofing.has_value() && !State::Instance().nvngxReplacement.has_value())
@@ -2778,7 +2216,12 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         spdlog::info("---------------------------------------------");
         spdlog::info("");
 
-        if (o_ExeEntry == nullptr)
+        if (o_ExeEntry == nullptr && reshadeModule != nullptr && DxgiHooks::PendingLoads == nullptr)
+        {
+            DxgiHooks::PendingLoads = RunLateGpuInfo;
+            CreateThread(nullptr, 0, LateGpuInfoFallback, nullptr, 0, nullptr);
+        }
+        else if (o_ExeEntry == nullptr)
             CreateThread(nullptr, 0, getGpuInfo, GetDllNameWModule(&dx12NamesW), 0, nullptr);
 
 #ifndef _DEBUG
@@ -2823,11 +2266,11 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         // unhookAdvapi32();
         // DetachHooks();
 
+        if (lpReserved == nullptr) // not when the game closes, ReShade may be gone
+            EvoReShade::Shutdown();
+
         if (skModule != nullptr)
             NtdllProxy::FreeLibrary_Ldr(skModule);
-
-        // ILION: the ReShade bridge leaves ReShade before ReShade is unloaded
-        IlionReShade::Shutdown();
 
         if (reshadeModule != nullptr)
             NtdllProxy::FreeLibrary_Ldr(reshadeModule);

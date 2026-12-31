@@ -28,8 +28,6 @@
 #include <hooks/Vulkan_Hooks.h>
 #include <hooks/Gdi32_Hooks.h>
 #include <hooks/Streamline_Hooks.h>
-#include <framegen/nvngx/Nvngx_HelixSR.h>
-#include <framegen/nvngx/Nvngx_XeMfgXmx.h>
 #include <hooks/Amdxc64_Hooks.h>
 
 #include <misc/IdentifyGpu.h>
@@ -79,39 +77,9 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
 {
     auto libNameA = wstring_to_string(libName);
 
-    // The external D3D12 shim itself uses a locally supplied CUDA NGX core.
-    // Keep that exact absolute path distinct from game-facing NGX interception.
-    if (State::Instance().dlssExternalBackend)
-    {
-        wchar_t corePath[32768] {};
-        const auto length = GetEnvironmentVariableW(L"D4R_NGX_CORE", corePath, 32768);
-        if (length && length < 32768 &&
-            Util::ToLower(std::filesystem::path(libName).lexically_normal().wstring()) ==
-                Util::ToLower(std::filesystem::path(corePath).lexically_normal().wstring()))
-            return nullptr;
-    }
-
 #ifdef LOG_LIB_OPERATIONS
     LOG_TRACE("{}", libNameA);
 #endif
-
-    // ILION dev.51-exp3: NVIDIA FG Lite. HelixSR's frame generation loads NVIDIA's NGX core (helixsr-fg\_nvngx.dll) by
-    // its full path; answering that with this DLL made HelixSR call ILION, which called HelixSR again, and the game
-    // hung at start (Cyberpunk: "ngx: init (ext)"). Files under HelixSR's folder load as they are, as HelixSR Scaler does
-    if (const auto helixFolder = Nvngx_HelixSR::LoadedFolder();
-        !helixFolder.empty() && Util::IsSubpath(std::filesystem::path(libName), helixFolder))
-    {
-        LOG_INFO("{} is HelixSR's (NVIDIA FG Lite): loaded as it is", libNameA);
-        return nullptr;
-    }
-
-    // ILION v1.4.0: XeMFG XMX loads its own libxess_fg.dll from its folder: loaded as it is
-    if (const auto xmxFolder = Nvngx_XeMfgXmx::LoadedFolder();
-        !xmxFolder.empty() && Util::IsSubpath(std::filesystem::path(libName), xmxFolder))
-    {
-        LOG_INFO("{} is XeMFG XMX's: loaded as it is", libNameA);
-        return nullptr;
-    }
 
     // C:\\Path\\like\\this.dll
     auto path = std::filesystem::path(libName).lexically_normal();
@@ -199,11 +167,6 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
     // NvApi64.dll
     if (CheckDllNameW(&libName, &nvapiNamesW))
     {
-        // An explicit external CUDA backend owns its NVAPI topology provider.
-        // Returning OptiScaler's fake-NVAPI would replace that provider and can
-        // recurse into DXGI while the NGX loader holds the loader lock.
-        if (State::Instance().dlssExternalBackend)
-            return nullptr; // Continue through the original loader.
         LOG_INFO("{} call!", libNameA);
 
         return LibraryLoadHooks::LoadNvApi(lpLibFullPath);

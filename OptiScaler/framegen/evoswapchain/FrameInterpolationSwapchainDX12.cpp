@@ -888,6 +888,7 @@ DWORD WINAPI interpolationThread(LPVOID param)
             int64_t previousQpc = 0;
             int64_t previousDelta = 0;
             EvoTargetDelay evoDelay;
+            EvoPaceCheck evoPace;
             int64_t qpcFrequency;
             QueryPerformanceFrequency(reinterpret_cast<LARGE_INTEGER*>(&qpcFrequency));
 
@@ -948,6 +949,10 @@ DWORD WINAPI interpolationThread(LPVOID param)
                     else
                     {
                         frameTime.update(deltaQpc);
+                        if (entry.evoArrival <= 0 &&
+                            evoPace.StartOver(frameTime.getAverage() / double(qpcFrequency), deltaQpc / double(qpcFrequency), entry.evoWork,
+                                              double(currentQpc) / double(qpcFrequency) - entry.evoSubmitted, entry.vsync))
+                            frameTime.reset();
                     }
 
                     int64_t qpcSafetyMargin         = int64_t(qpcFrequency * presenter->safetyMarginInSec);
@@ -2159,6 +2164,8 @@ void TFrameInterpolationSwapChainDX12<ParentType, PresentType, ConfigType, Prese
         fiInterpolated.evoDue                           = evoPlan.due[i];
     }
 
+    entry.evoWork      = evoWork / 1000;
+    entry.evoSubmitted = evoMs() / 1000;
     if (evoFilling)
     {
         entry.evoArrival = evoPlan.arrival;
@@ -2371,6 +2378,7 @@ HRESULT STDMETHODCALLTYPE TFrameInterpolationSwapChainDX12<ParentType, PresentTy
     // them, as with one generated, held the game for a third of its time with x3 and left the graphics card idle. It goes on
     // when the first one is shown, as with x2; the output set and the back buffer of the others have their own fences
     const double evoStart = evoMs();
+    evoWork = evoLeft > 0 ? evoStart - evoLeft : 0;
     UINT64 composed = previousFramesSentForPresentation;
     if (runInterpolation && previousFrameWasInterpolated && evoLast > 1 && presentInfo.currentUiSurface.resource == nullptr && uiReplacementBuffer.resource == nullptr)
         composed -= evoLast - 1;
@@ -2454,7 +2462,8 @@ HRESULT STDMETHODCALLTYPE TFrameInterpolationSwapChainDX12<ParentType, PresentTy
     const double evoPicture = evoMs();
     waitForFenceValue(presentInfo.replacementBufferFence, replacementSwapBuffers[replacementSwapBufferIndex].availabilityFenceValue, INFINITE, presentInfo.waitCallback);
     RenPausas::Step("graphics card");
-    EvoSwapchain::Waits[3] = evoMs() - evoPicture;
+    evoLeft = evoMs();
+    EvoSwapchain::Waits[3] = evoLeft - evoPicture;
 
     return S_OK;
 }

@@ -3,8 +3,8 @@
 #include "ReShadePreset.h"
 
 #include <Util.h>
-#include <misc/IlionReShade.h>
-#include <misc/IlionReShadeCatalog.h>
+#include <misc/EvoReShade.h>
+#include <misc/EvoReShadeStore.h>
 
 #include <shlobj.h>
 
@@ -96,9 +96,9 @@ void Look()
 
         if (!effect.onDisk)
         {
-            const auto state = IlionReShadeCatalog::StateOf(name);
-            if (state.kind == IlionReShadeCatalog::EffectState::Failed)
-                effect.error = state.message + (state.detail.empty() ? "" : " (" + state.detail + ")");
+            const auto state = EvoReShadeStore::StateOf(name);
+            if (state.state == EvoReShadeStore::State::Failed)
+                effect.error = state.error;
         }
 
         for (const auto& old : effects)
@@ -132,7 +132,7 @@ void Restore()
 void Apply()
 {
     Restore();
-    IlionReShade::SetPreset(Utf8(current));
+    EvoReShade::SetPreset(Utf8(current));
 }
 
 // Starts the downloads; Tick() carries them out
@@ -141,8 +141,8 @@ void StartDownloads()
     catalogueFailed = false;
     job = Job::Index;
 
-    if (IlionReShadeCatalog::Get().index != IlionReShadeCatalog::Snapshot::Ready)
-        IlionReShadeCatalog::LoadIndex();
+    if (EvoReShadeStore::Get().list != EvoReShadeStore::List::Ready)
+        EvoReShadeStore::LoadList();
 }
 
 // Effects on disk: ReShade gets the preset at once. Otherwise they are downloaded first
@@ -162,7 +162,7 @@ void Select()
 }
 
 // The package of the catalogue that has the effect
-bool Find(const IlionReShadeCatalog::Snapshot& catalogue, const std::string& file, size_t& package, std::string& exact)
+bool Find(const EvoReShadeStore::Snapshot& catalogue, const std::string& file, size_t& package, std::string& exact)
 {
     for (size_t p = 0; p < catalogue.packages.size(); ++p)
         for (const auto& effect : catalogue.packages[p].effects)
@@ -181,7 +181,7 @@ void Finish()
 {
     job = Job::None;
     downloading.clear();
-    IlionReShade::ReloadEffect("");
+    EvoReShade::Reload();
     Apply();
     Look();
 }
@@ -324,7 +324,7 @@ bool Remove(const fs::path& saved, const std::string& reshadeIsUsing)
         const fs::path standard = Game() / L"ReShadePreset.ini";
         if (!fs::exists(standard, ec))
             Write(standard, "Techniques=\r\n");
-        IlionReShade::SetPreset(Utf8(standard));
+        EvoReShade::SetPreset(Utf8(standard));
     }
 
     fs::remove(Originals() / copy.filename(), ec);
@@ -371,15 +371,15 @@ void Tick()
     if (job == Job::None)
         return;
 
-    const auto catalogue = IlionReShadeCatalog::Get();
-    using Index = IlionReShadeCatalog::Snapshot;
+    const auto catalogue = EvoReShadeStore::Get();
+    using List = EvoReShadeStore::List;
 
     if (job == Job::Index)
     {
-        if (catalogue.index == Index::Loading || catalogue.busy)
+        if (catalogue.list == List::Loading || catalogue.busy)
             return;
 
-        if (catalogue.index != Index::Ready)
+        if (catalogue.list != List::Ready)
         {
             catalogueFailed = true;
             job = Job::None;
@@ -414,7 +414,7 @@ void Tick()
     std::string exact;
     if (!Find(catalogue, queue.back(), package, exact))
         queue.pop_back();
-    else if (IlionReShadeCatalog::Install(package, exact))
+    else if (EvoReShadeStore::Install(package, exact))
     {
         downloading = exact;
         queue.pop_back();

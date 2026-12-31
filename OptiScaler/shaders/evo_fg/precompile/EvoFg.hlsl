@@ -214,6 +214,25 @@
 #define EVO_FIRE_MATCH 0.08 // a flame is only what does not match under the world's motion: a lit wall does
 #endif
 
+// Phase 7: the wall behind matches itself perfectly, so inside an arm whose own motion fits badly some pixels took the
+// wall's and showed it through the arm. Where something near was carried to, a motion clearly different from its own that
+// leads to what is farther, in either frame, is charged this (bench: 23 recordings, none worse)
+#ifndef EVO_FAR_COST
+#define EVO_FAR_COST 2.0 // 0: off
+#endif
+#ifndef EVO_FAR_RATIO
+#define EVO_FAR_RATIO 1.5 // how much farther
+#endif
+#ifndef EVO_FAR_ONE
+#define EVO_FAR_ONE 1 // 1: in either frame is enough
+#endif
+#ifndef EVO_FAR_STILL
+#define EVO_FAR_STILL 0 // 1: what stays still on the screen is charged as well (it broke letters)
+#endif
+#ifndef EVO_FAR_MOVES
+#define EVO_FAR_MOVES 16.0 // ...only a motion this many pixels away from that of the surface here: with less, among leaves, every way is about right
+#endif
+
 cbuffer Params : register(b0)
 {
     float2 OutSize;       // output (display) size in pixels
@@ -235,6 +254,8 @@ cbuffer Params : register(b0)
     float2 RingSize;      // size of that grid
     float HasShade;       // 1 when Shade holds what was learnt of the darkening towards the corners
     float HasField;       // 1 when Field and PrevDepth hold this frame's motion field and the previous frame's depth; 2: and the motion is a guess (phase 6)
+    float FarOff;         // 1: without EVO_FAR_COST, to compare
+    float Network;        // 1: generator B makes the picture; only the HUD memory and what is HUD are done here
 };
 
 Texture2D<float4> Previous : register(t0); // previous frame (HUD-less when available)
@@ -668,6 +689,16 @@ float FlameAt(Texture2D<float4> tex, float2 at)
 #ifndef EVO_FIRE_GLOW
 #define EVO_FIRE_GLOW 0.6 // how bright what holds a flame is
 #endif
+float Behind(float2 now, float2 before, float4 f) // f: the field here
+{
+    if (EVO_FAR_COST <= 0.0 || FarOff > 0.5 || HasField < 0.5 || f.w < 0.5)
+        return 0.0;
+    const bool a = InvertedDepth > 0.5 ? f.z > NearNow(now) * EVO_FAR_RATIO + 1e-6 : f.z - NearNow(now) > 0.02;
+    [branch] if (EVO_FAR_ONE ? a : !a)
+        return EVO_FAR_ONE ? EVO_FAR_COST : 0.0;
+    const bool b = InvertedDepth > 0.5 ? f.z > NearBefore(before) * EVO_FAR_RATIO + 1e-6 : f.z - NearBefore(before) > 0.02;
+    return b ? EVO_FAR_COST : 0.0;
+}
 bool Glows(float3 c) { return c.r > EVO_FIRE_GLOW && c.b < 0.6 * c.r && c.g > 0.4 * c.r; }
 bool NearerThan(float a, float b) { return InvertedDepth > 0.5 ? a > b * 1.03 : a > b; }
 
@@ -797,7 +828,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint inGro
     GroupMemoryBarrierWithGroupSync();
     // With a guessed motion no flames are looked for: what moves by itself doesn't fit it, and Mad Max's lit leather trousers
     // passed for one, in 16x16 squares (phase 6.1)
-    if (HasField > 0.5 && HasField < 1.5)
+    if (HasField > 0.5 && HasField < 1.5 && Network < 0.5)
     {
         FindHolder(group.xy, inGroup);
         if (EVO_FIRE_WALL)
@@ -861,6 +892,11 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint inGro
     if (Reset > 0.5)
     {
         Output[id.xy] = present;
+        return;
+    }
+    [branch] if (Network > 0.5) // no marks of doubt either: the cleaning took them for specks, and broke what B had whole
+    {
+        Output[id.xy] = float4(Current.Load(int3(id.xy, 0)).rgb, present.a);
         return;
     }
 
@@ -1130,6 +1166,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint inGro
     const float bias[5] = { field ? prefer : residual < 1.5 ? 1.0 : 1.6, EVO_BIAS_ZERO, EVO_BIAS_BACK, field && residualSearch >= 1.5 ? 1.6 : 1.0, EVO_BIAS_FLOW };
     const float extra[5] = { 0.0, 0.01, 0.005, 0.0, 0.0 };
 
+    const float4 here = field ? Field.Load(int3(int2(uv * MvAreaSize), 0)) : 0.0;
     float best = 1e9;
     float2 tapC = 0.0, tapD = 0.0; // the best unblended flow texel, when EVO_FLOW_TAPS
     [unroll] for (int k = 0; k < 5; k++)
@@ -1145,6 +1182,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint inGro
         float cost = (fit + (Inside(pk) ? 0.0 : 1.0) + (Inside(ck) ? 0.0 : 1.0) + onHud) * bias[k] + extra[k];
         if (cost < best && k != 1 && (k != 0 || !field || amongHud || EVO_FIELD_CROSS) && CrossesHud(ck, pk))
             cost += EVO_CROSS_COST, anyCrossed = true;
+        if (cost < best && k != 0 && (EVO_FAR_STILL || k != 1) && !amongHud && length((ds[k] - d) * OutSize) >= EVO_FAR_MOVES)
+            cost += Behind(ck, pk, here);
         int side = 0;
         // Only one side on the HUD: the world here slides under it, seen in the other frame only
         if (EVO_HUD_SIDE && (k == 0 || (k == 2 && EVO_HUD_SIDE == 1)) && hudC != hudP && Inside(ck) && Inside(pk))
@@ -1194,6 +1233,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint inGro
             float cost = (PatchCostUpTo(ck, pk, best / EVO_BIAS_FLOW) + (Inside(pk) ? 0.0 : 1.0) + (Inside(ck) ? 0.0 : 1.0) + onHud) * EVO_BIAS_FLOW;
             if (cost < best && CrossesHud(ck, pk))
                 cost += EVO_CROSS_COST, anyCrossed = true;
+            if (cost < best && !amongHud && length((dq - d) * OutSize) >= EVO_FAR_MOVES)
+                cost += Behind(ck, pk, here);
             if (cost < best)
             {
                 best = cost;
@@ -1221,6 +1262,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint inGro
             float cost = (PatchCostUpTo(ck, pk, best / 1.05) + (Inside(pk) ? 0.0 : 1.0) + (Inside(ck) ? 0.0 : 1.0) + onHud) * 1.05;
             if (cost < best && CrossesHud(ck, pk))
                 cost += EVO_CROSS_COST, anyCrossed = true;
+            if (cost < best && !amongHud && length((dq - d) * OutSize) >= EVO_FAR_MOVES)
+                cost += Behind(ck, pk, here);
             if (cost < best)
             {
                 best = cost;

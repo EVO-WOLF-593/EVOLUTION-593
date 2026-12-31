@@ -1,473 +1,884 @@
-// EVOLUTION-593: installer. Named evolution-593-desinstalar.exe (inside a game folder) it uninstalls instead.
-// The files it installs are in the folder EVOLUTION-593-archivos next to it.
-//   INSTALAR-EVOLUTION-593.exe [folder or .exe]             installs
-//   INSTALAR-EVOLUTION-593.exe --revisar <folder> [...]     only says what kind of game it is, touches nothing
+// EVOLUTION-593: installer, with a window that looks like the mod's own menu. Named evolution-593-desinstalar.exe (inside
+// a game's folder) it uninstalls instead. The files it installs are in the folder EVOLUTION-593-archivos next to it.
+//   INSTALAR-EVOLUTION-593.exe [folder or .exe]
+// Without a window, for the tests. They print what they did:
+//   INSTALAR-EVOLUTION-593.exe --revisar <folder> [...]                      only looks, touches nothing
+//   INSTALAR-EVOLUTION-593.exe --juegos [name] [folder of Epic manifests]     the games it finds
+//   INSTALAR-EVOLUTION-593.exe --sin-ventana <folder> [escalador|sin-escalador|suavizador] [radeon3|radeon4]
+//   evolution-593-desinstalar.exe --sin-ventana [conservar]
 #define NOMINMAX
-#include <windows.h>
+#include "estilo.h"
+#include <windowsx.h>
+#include <dwmapi.h>
+#include <shellapi.h>
 #include <shlobj.h>
+#include <atomic>
 #include <cstdio>
-#include <cstdlib>
-#include <iostream>
-#include "nucleo.h"
-#include "reconoce.h"
-#include "nr_amd.h"
-#include "buscador.h"
+#include <thread>
+#include "../../../resource.h"
+#include "obra.h"
 
 namespace fs = std::filesystem;
+using namespace Estilo;
+using Obra::Mode;
+using Ren::T;
 
-static const std::string kVersion = "0.1.0";
+static constexpr float kWide = 1000.f, kHigh = 680.f;
+static constexpr UINT kFinished = WM_APP + 1, kPickDll = WM_APP + 2, kGames = WM_APP + 3;
 
-static void Say(const std::wstring& text)
+enum class Screen
 {
-    DWORD written = 0;
-    const std::wstring line = text + L"\r\n";
-    if (!WriteConsoleW(GetStdHandle(STD_OUTPUT_HANDLE), line.c_str(), (DWORD) line.size(), &written, nullptr))
-    {
-        // sent to a file or to another program
-        const int n = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), (int) line.size(), nullptr, 0, nullptr, nullptr);
-        std::string bytes(n, '\0');
-        WideCharToMultiByte(CP_UTF8, 0, line.c_str(), (int) line.size(), bytes.data(), n, nullptr, nullptr);
-        fwrite(bytes.data(), 1, bytes.size(), stdout);
-        fflush(stdout);
-    }
+    Pick,    // which game
+    Busy,    // looking, installing or uninstalling
+    Found,   // what game it is and how to install
+    Done,
+    Failed,
+    Leave,   // uninstall?
+    Left     // uninstalled
+};
+
+static HWND window;
+static HINSTANCE module;
+static Screen screen = Screen::Pick;
+static Obra::Plan plan;
+static Obra::Outcome outcome;
+static bool neural = false, keepData = false, hasReShade = false, hasData = false, gone = false; // gone: it is uninstalled
+static std::wstring problem;
+static std::atomic<const wchar_t*> phase { L"" };
+static fs::path self, leaving; // leaving: the game to uninstall from
+static fs::path fromDll;
+static std::thread worker;
+static int tick = 0;
+
+// ---- what can be pressed: noted while drawing ----
+struct Spot
+{
+    RectF box;
+    std::function<void()> act;
+    bool primary;
+};
+static std::vector<Spot> spots;
+static PointF mouse { -1, -1 };
+
+static float Scale() { RECT r; GetClientRect(window, &r); return r.right / kWide; }
+static void Show(Screen s) { screen = s; InvalidateRect(window, nullptr, FALSE); }
+
+static bool Over(const RectF& box) { return box.Contains(mouse) != 0; }
+static void Press(const RectF& box, std::function<void()> act, bool primary = false) { spots.push_back({ box, std::move(act), primary }); }
+
+static void Button(const Brushes& b, float x, float y, float w, const std::wstring& text, std::function<void()> act, bool on = false, bool dead = false, bool primary = false)
+{
+    const RectF box(x, y, w, 42);
+    b.Button(x, y, w, text, on, dead, Over(box));
+    if (!dead)
+        Press(box, std::move(act), primary);
 }
-static std::wstring Wide(const std::string& s)
-{
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
-    std::wstring w(n > 0 ? n - 1 : 0, L'\0');
-    if (n > 1)
-        MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
-    return w;
-}
-static void Wait()
-{
-    Say(L"\nPulsa Enter para cerrar.");
-    std::wstring line;
-    std::getline(std::wcin, line);
-}
 
-// From the file's version information
-static Ren::Kind Identify(const fs::path& file)
+// ---- the work, on its own thread ----
+static void Work(const wchar_t* first, std::function<Screen()> job)
 {
-    DWORD unused = 0;
-    const DWORD size = GetFileVersionInfoSizeW(file.c_str(), &unused);
-    if (size == 0)
-        return Ren::Kind::Other;
-    std::vector<BYTE> data(size);
-    if (!GetFileVersionInfoW(file.c_str(), 0, size, data.data()))
-        return Ren::Kind::Other;
-
-    struct Translation
-    {
-        WORD language, page;
-    }* translations = nullptr;
-    UINT bytes = 0;
-    if (!VerQueryValueW(data.data(), L"\\VarFileInfo\\Translation", (void**) &translations, &bytes))
-        return Ren::Kind::Other;
-
-    bool opti = false;
-    for (UINT i = 0; i < bytes / sizeof(Translation); ++i)
-        for (const wchar_t* key : { L"FileDescription", L"ProductName", L"OriginalFilename" })
+    if (worker.joinable())
+        worker.join();
+    phase = first;
+    Show(Screen::Busy);
+    worker = std::thread(
+        [job = std::move(job)]
         {
-            wchar_t query[128];
-            swprintf(query, 128, L"\\StringFileInfo\\%04x%04x\\%ls", translations[i].language, translations[i].page, key);
-            wchar_t* value = nullptr;
-            UINT length = 0;
-            if (!VerQueryValueW(data.data(), query, (void**) &value, &length) || length == 0)
-                continue;
-            std::wstring text(value);
-            for (auto& c : text)
-                c = towlower(c);
-            if (text.find(L"evolution-593") != std::wstring::npos || text.find(L"renegado") != std::wstring::npos)
-                return Ren::Kind::Ours;
-            opti = opti || text.find(L"optiscaler") != std::wstring::npos;
-        }
-    return opti ? Ren::Kind::OptiScaler : Ren::Kind::Other;
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            const Screen next = job();
+            CoUninitialize();
+            PostMessageW(window, kFinished, (WPARAM) next, 0);
+        });
 }
 
-static fs::path Self()
+static fs::path Source() { return self.parent_path() / L"EVOLUTION-593-archivos"; }
+
+static void LookAt(const fs::path& picked)
 {
-    wchar_t path[32768] {};
-    GetModuleFileNameW(nullptr, path, 32768);
-    return path;
+    Work(T(L"Mirando el juego. Puede tardar un poco...", L"Looking at the game. It can take a moment..."),
+         [picked]
+         {
+             plan = Obra::Look(picked, Source());
+             neural = false;
+             return Screen::Found;
+         });
 }
 
-static fs::path PickFolder()
+static bool CanWrite(const fs::path& folder)
 {
-    fs::path result;
+    const HANDLE file = CreateFileW((folder / L"evolution-593-prueba.tmp").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return GetLastError() == ERROR_FILE_EXISTS;
+    CloseHandle(file);
+    return true;
+}
+// Some folders (Program Files) only let an administrator write: it opens again as one, at the same place
+static bool AsAdministrator(const fs::path& folder)
+{
+    if (CanWrite(folder) || IsUserAnAdmin())
+        return false;
+    const std::wstring arguments = L"\"" + folder.wstring() + L"\"";
+    SHELLEXECUTEINFOW run { sizeof(run) };
+    run.lpVerb = L"runas";
+    run.lpFile = self.c_str();
+    run.lpParameters = arguments.c_str();
+    run.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&run))
+        return false;
+    DestroyWindow(window);
+    return true;
+}
+
+static void StartInstall()
+{
+    if (AsAdministrator(plan.folder))
+        return;
+    Work(T(L"Preparando...", L"Getting ready..."),
+         []
+         {
+             outcome = Obra::Install(plan, neural, self, [](const wchar_t* what) { phase = what; },
+                                     []
+                                     {
+                                         SendMessageW(window, kPickDll, 0, 0);
+                                         return fromDll;
+                                     });
+             problem = outcome.error;
+             return outcome.ok ? Screen::Done : Screen::Failed;
+         });
+}
+static void StartLeaving()
+{
+    if (AsAdministrator(leaving))
+        return;
+    Work(T(L"Devolviendo el juego a como estaba...", L"Putting the game back as it was..."),
+         []
+         {
+             problem = Obra::Uninstall(leaving, keepData);
+             gone = Ren::ReadManifest(leaving).empty();
+             return problem.empty() ? Screen::Left : Screen::Failed;
+         });
+}
+
+static void PickFolder()
+{
     IFileOpenDialog* dialog = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
-        return result;
+        return;
     DWORD options = 0;
     dialog->GetOptions(&options);
     dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-    dialog->SetTitle(L"Elige la carpeta del juego");
+    dialog->SetTitle(T(L"Elige la carpeta del juego", L"Choose the game's folder"));
+    fs::path picked;
     IShellItem* item = nullptr;
-    if (SUCCEEDED(dialog->Show(nullptr)) && SUCCEEDED(dialog->GetResult(&item)))
+    if (SUCCEEDED(dialog->Show(window)) && SUCCEEDED(dialog->GetResult(&item)))
     {
         PWSTR path = nullptr;
         if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
         {
-            result = path;
+            picked = path;
             CoTaskMemFree(path);
         }
         item->Release();
     }
     dialog->Release();
-    return result;
+    if (!picked.empty())
+        LookAt(picked);
+}
+static void OpenFolder(const fs::path& folder) { ShellExecuteW(window, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
+static void Close() { PostMessageW(window, WM_CLOSE, 0, 0); }
+
+// ---- the screens. The dark part goes from 40,130 to 960,580 ----
+static constexpr float kLeft = 72.f, kTextWide = 856.f;
+
+// The games of this PC: written by the user, those that match, the one marked and the first one shown
+static constexpr int kRows = 5;
+static constexpr float kRowHigh = 42.f, kListTop = 262.f;
+static std::vector<Juegos::Game> games;
+static bool searched = false; // the search has finished
+static std::wstring typing;
+static std::vector<const Juegos::Game*> matching;
+static int marked = 0, firstRow = 0;
+
+static void Filter()
+{
+    matching.clear();
+    for (const auto& g : games)
+        if (Juegos::Matches(g, typing))
+            matching.push_back(&g);
+    std::stable_partition(matching.begin(), matching.end(), [](const auto* g) { return Juegos::Begins(*g, typing); });
+    InvalidateRect(window, nullptr, FALSE);
+}
+static void Typed(const std::wstring& text)
+{
+    typing = text.substr(0, 60);
+    marked = firstRow = 0;
+    Filter();
+}
+static void Scroll(int rows)
+{
+    firstRow = std::clamp(firstRow + rows, 0, max(0, (int) matching.size() - kRows));
+    InvalidateRect(window, nullptr, FALSE);
+}
+static void Mark(int by)
+{
+    if (matching.empty())
+        return;
+    marked = std::clamp(marked + by, 0, (int) matching.size() - 1);
+    firstRow = std::clamp(firstRow, marked - kRows + 1, marked);
+    Scroll(0);
+}
+static void SearchGames()
+{
+    std::thread(
+        []
+        {
+            Juegos::Find([](const std::vector<Juegos::Game>& found, bool done)
+                         { PostMessageW(window, kGames, done, (LPARAM) new std::vector<Juegos::Game>(found)); });
+        })
+        .detach();
 }
 
-static wchar_t Answer()
+static void DrawPick(const Brushes& b)
 {
-    std::wstring answer;
-    std::getline(std::wcin, answer);
-    return answer.size() == 1 ? (wchar_t) towlower(answer[0]) : L' ';
-}
-static bool Yes() { return Answer() == L's'; }
+    b.Tape(kLeft, 146, 300, 50, T(L"¿Qué juego?", L"Which game?"), 30, -1.2f, 1);
+    b.Lines(*plain, 17, kLeft + 326, 148, kTextWide - 326, T(L"Cierra el juego. Después escribe su nombre, o elígelo en la lista.", L"Close the game. Then type its name, or choose it from the list."), kCream);
 
-// The card that draws: only NVIDIA's RTX run DLSS
-static bool HasRtx()
-{
-    DISPLAY_DEVICEW device { sizeof(device) };
-    for (DWORD i = 0; EnumDisplayDevicesW(nullptr, i, &device, 0); i++)
-        if ((device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) && wcsstr(device.DeviceString, L"RTX"))
-            return true;
-    return false;
-}
-static int ScreenHertz()
-{
-    DEVMODEW mode {};
-    mode.dmSize = sizeof(mode);
-    return EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode) ? (int) mode.dmDisplayFrequency : 60;
-}
-
-static void Describe(const Ren::Game& g)
-{
-    Say(L"Juego:       " + g.program.filename().wstring());
-    Say(L"Carpeta:     " + g.program.parent_path().wstring());
-    std::wstring api = g.dx12 ? L"DirectX 12" : g.vulkan ? L"Vulkan" : g.dx11 ? L"DirectX 11" : L"no lo pude averiguar";
-    if (g.dx12 && g.dx11)
-        api += L" (y también DirectX 11)";
-    Say(L"Gráficos:    " + api);
-    std::wstring scalers;
-    for (const auto& [has, name] : { std::pair(g.dlss, L"DLSS"), std::pair(g.fsr, L"FSR"), std::pair(g.xess, L"XeSS") })
-        if (has)
-            scalers += (scalers.empty() ? L"" : L", ") + std::wstring(name);
-    Say(L"Escalador:   " + (scalers.empty() ? L"no encontré ninguno" : scalers));
-    Say(std::wstring(L"Fotogramas:  ") + (g.ownFrames ? L"el juego trae su propia generación" : L"el juego no trae generación propia"));
-}
-
-// What to tell about it. False: nothing is installed. ask: only if the user insists
-static bool Judge(const Ren::Game& g, bool& ask)
-{
-    using V = Ren::Verdict;
-    ask = false;
-    switch (g.verdict)
-    {
-    case V::Ready:
-        Say(L"\nCOMPATIBLE: puede usar el generador de fotogramas de EVOLUTION-593.");
-        if (!g.ownFrames)
-            Say(L"El juego no crea fotogramas por su cuenta: los pondrá EVOLUTION-593.");
-        return true;
-    case V::ReadyDx11:
-        Say(L"\nCOMPATIBLE (NUEVO): es DirectX 11 y puede usar el generador de fotogramas de EVOLUTION-593.");
-        Say(L"DirectX 11 todavía está en pruebas: si algo falla, cuéntalo.");
-        return true;
-    case V::Doubtful:
-        ask = true;
-        Say(L"\nDUDOSO: hay un archivo de escalador, pero no veo que el juego lo use. Puede ser resto de otro mod.");
-        return true;
-    case V::NoUpscaler:
-        ask = true;
-        Say(L"\nSIN ESCALADOR: es DirectX 12 y no encuentro DLSS, FSR ni XeSS.");
-        return true;
-    case V::OnlyDx11:
-        ask = true;
-        Say(L"\nSIN ESCALADOR: es DirectX 11 y no veo que el juego use DLSS, FSR ni XeSS.");
-        return true;
-    case V::Unknown:
-        ask = true;
-        Say(L"\nNO LO SÉ: no pude averiguar qué usa este juego (puede tener el programa protegido).");
-        Say(L"Solo funcionará si es DirectX 12 u 11, o Vulkan con DLSS, FSR o XeSS.");
-        return true;
-    case V::ReadyVulkan:
-        Say(L"\nCOMPATIBLE (NUEVO): usa Vulkan y puede usar el generador de fotogramas de EVOLUTION-593.");
-        Say(L"Vulkan todavía está en pruebas: si algo falla, cuéntalo.");
-        return true;
-    case V::OnlyVulkan:
-        Say(L"\nNO COMPATIBLE: el juego usa Vulkan y no veo que use DLSS, FSR ni XeSS.");
-        Say(L"En Vulkan hace falta uno de los tres para generar fotogramas.");
-        return false;
-    case V::AntiCheat:
-        Say(L"\nNO SE INSTALA: el juego lleva un sistema antitrampas (" + Wide(g.antiCheat) + L").");
-        Say(L"Lo puede tomar por una trampa y bloquear tu cuenta.");
-        return false;
-    case V::Bits32:
-        Say(L"\nNO COMPATIBLE: es un juego de 32 bits.");
-        return false;
-    default:
-        Say(L"\nNo encontré el programa del juego en esa carpeta. Elige la carpeta del juego.");
-        return false;
-    }
-}
-
-// Neural Rendering on a Radeon RX 7000 or 9000: only in the package that carries it (EVOLUTION-593-archivos\NR-AMD)
-static bool OfferNeuralRendering(const fs::path& source, const fs::path& game, const fs::path& beside)
-{
-    std::error_code ec;
-    const int generation = fs::is_directory(source, ec) ? NrAmd::Generation(source) : 0;
-    if (!generation)
-        return false;
-    Say(L"\nNEURAL RENDERING (opcional, en pruebas en tarjetas Radeon)");
-    Say(L"Cambia el aspecto de la imagen con una red neuronal. Gasta bastante gráfica: baja los fotogramas.");
-    Say(L"Ocupa cerca de 1 GB en la carpeta del juego. Escribe S para ponerlo (cualquier otra cosa lo salta):");
-    if (!Yes())
-        return false;
-    fs::path dll;
-    if (!NrAmd::HasBase(game) || !NrAmd::HasFast(game))
-    {
-        Say(L"\nBuscando en tus juegos el archivo nvngx_dlssnr.dll...");
-        dll = NrAmd::FindDll(game, beside);
-        if (!dll.empty())
-            Say(L"Encontrado: " + dll.wstring());
-        else if (!NrAmd::HasBase(game))
-        {
-            Say(L"No lo encontré. Es de NVIDIA y no puede ir en este paquete: lo traen los juegos con DLSS 5.");
-            Say(L"Si lo tienes en otro sitio, elígelo en la ventana que se abre (versión 310.9.16, o la 310.8.0).");
-            dll = NrAmd::PickDll();
-        }
-        if (dll.empty() && !NrAmd::HasBase(game))
-        {
-            Say(L"Sin ese archivo no se puede poner Neural Rendering. Lo demás del mod sí queda instalado.");
-            Say(L"Cuando lo tengas, ponlo junto a este instalador y ábrelo otra vez.");
-            return false;
-        }
-    }
-    Say(L"Preparando Neural Rendering, tarda alrededor de un minuto...");
-    if (const auto problem = NrAmd::Install(source, game, dll, generation); !problem.empty())
-    {
-        Say(L"AVISO: Neural Rendering no se pudo poner: " + problem + L".");
-        return false;
-    }
-    if (!NrAmd::HasFast(game))
-        Say(L"Con esa versión del archivo solo va la red lenta. Con la 310.9.16 habrá también una más rápida.");
-    Say(L"Neural Rendering puesto.");
-    return true;
-}
-
-int wmain(int argc, wchar_t** argv)
-{
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    const fs::path self = Self();
-    std::error_code ec;
-
-    if (self.filename().wstring().find(L"desinstalar") != std::wstring::npos)
-    {
-        const fs::path game = self.parent_path();
-        Say(L"EVOLUTION-593 - DESINSTALAR de:\n  " + game.wstring());
-        Say(L"\nSe quitan los archivos que puso EVOLUTION-593 y se devuelven los que había antes.");
-        Say(L"La carpeta EVOLUTION-593 con tus perfiles, capturas y versiones de FSR se conserva.");
-        Say(L"Con el juego cerrado, escribe S y pulsa Enter (cualquier otra cosa cancela):");
-        if (!Yes())
-            Say(L"Cancelado. No se tocó nada.");
-        else
-        {
-            const auto report = Ren::Uninstall(game);
-            if (report.ok)
-                NrAmd::Uninstall(game);
-            Say(report.ok ? L"LISTO. EVOLUTION-593 se quitó. Puedes borrar este mismo archivo."
-                          : L"ERROR: " + Wide(report.error));
-        }
-        Wait();
-        return 0;
-    }
-
-    Say(L"EVOLUTION-593 " + Wide(kVersion) + L" - INSTALADOR\n");
-    fs::path game = argc > 1 ? fs::path(argv[1]) : fs::path();
-    if (game == L"--revisar")
-    {
-        for (int i = 2; i < argc; i++)
-        {
-            bool ask = false;
-            const auto g = Ren::Recognise(argv[i]);
-            if (!g.program.empty())
-                Describe(g);
-            Judge(g, ask);
-            Say(L"----------");
-        }
-        return 0;
-    }
-    if (game.empty())
-    {
-        Say(L"Se abre una ventana: elige la carpeta del juego.");
-        game = PickFolder();
-    }
-    if (game.empty())
-    {
-        Say(L"No elegiste carpeta. No se cambió nada.");
-        Wait();
-        return 0;
-    }
-
-    Say(L"Mirando el juego, puede tardar un poco...\n");
-    const auto g = Ren::Recognise(game);
-    if (!g.program.empty())
-        Describe(g);
-    bool ask = false;
-    if (!Judge(g, ask))
-    {
-        Say(L"\nNo se cambió nada.");
-        Wait();
-        return 1;
-    }
-    game = g.program.parent_path();
-    const fs::path ini = game / L"OptiScaler.ini";
-    // In a game with no upscaler MFG Unlocker looks for the depth and the motion. Already so in an earlier install: not asked again
-    bool finder = Ren::GetIni(ini, "FrameGen", "FGInput") == "plugin";
-    // Only the smoothing, no generated frames: DirectX 11 games
-    bool smooth = !finder && Ren::GetIni(ini, "FrameGen", "FGInput") == "nofg" && !Ren::GetIni(ini, "EvoSmooth", "Enabled").empty();
-    const bool wasSmooth = smooth;
-    if (finder)
-        Say(L"\nYa está puesto el modo SIN ESCALADOR en este juego: se actualiza.");
-    else if (smooth && !ask)
-        Say(L"\nYa está puesto SOLO EL SUAVIZADOR en este juego: se actualiza.");
-    else if (ask)
-    {
-        if (smooth) // asked again: it is the way to add the generated frames later
-            Say(L"\nAhora está puesto SOLO EL SUAVIZADOR. Elige B para dejarlo así, o N para generar fotogramas también.");
-        Say(L"\n¿En las opciones gráficas del juego puedes elegir DLSS, FSR o XeSS?");
-        Say(L"  S = sí, puedo elegir uno.");
-        Say(L"  N = no, el juego no trae ninguno. Se instala el modo SIN ESCALADOR (en pruebas).");
-        if (g.dx11)
-            Say(L"      Genera fotogramas y también pone el suavizador.");
-        if (g.dx11)
-            Say(L"  B = solo quiero el SUAVIZADOR (bordes limpios y nitidez), sin generar fotogramas.");
-        Say(g.dx11 ? L"Escribe S, N o B y pulsa Enter (cualquier otra cosa cancela):"
-                   : L"Escribe S o N y pulsa Enter (cualquier otra cosa cancela):");
-        const wchar_t answer = Answer();
-        finder = answer == L'n';
-        smooth = g.dx11 && answer == L'b';
-        if (answer != L's' && !finder && !smooth)
-        {
-            Say(L"Cancelado. No se cambió nada.");
-            Wait();
-            return 1;
-        }
-    }
-
-    if (const fs::path source = self.parent_path() / L"EVOLUTION-593-archivos"; finder && !Buscador::FromHere(source, game, self.parent_path()))
-    {
-        Say(L"\nEl modo SIN ESCALADOR necesita MFG Unlocker 1.8.1, un programa gratuito de otro autor (dashdogy, licencia MIT).");
-        Say(L"No va en este paquete. Se descarga de su página oficial y se comprueba que es la versión que probamos:");
-        Say(std::wstring(L"  ") + Buscador::kPage);
-        Say(L"Escribe S y pulsa Enter para descargarlo (cualquier otra cosa cancela):");
-        const bool yes = Yes();
-        if (yes)
-            Say(L"Descargando...");
-        if (!yes || !Buscador::Download(source))
-        {
-            if (yes)
-            {
-                Say(L"\nNo se pudo descargar. También puedes bajarlo tú de esa página: guarda " + std::wstring(Buscador::kZipName));
-                Say(L"junto a este instalador, sin descomprimirlo, y ábrelo otra vez.");
-            }
-            Say(L"Cancelado. No se cambió nada en el juego.");
-            Wait();
-            return 1;
-        }
-        Say(L"Descargado y comprobado.");
-    }
-
-    // Only what this game can use: the Vulkan and DirectX 11 parts stay out of a DirectX 12 game, and DirectX 11's of a Vulkan one
-    const auto skip = [&](const fs::path& relative)
-    {
-        const auto name = Ren::Lower(relative.filename().wstring());
-        if (!finder && (name == L"mfgunlocker.asi" || relative == Ren::kFinderSettings || Ren::Has(name, L"mfg-unlocker")))
-            return true;
-        return (g.dx12 && name.find(L"_vk.dll") != std::wstring::npos) || ((g.dx12 || g.verdict == Ren::Verdict::ReadyVulkan) && name == L"libxess_dx11.dll");
-    };
-    const auto report = Ren::Install(self.parent_path() / L"EVOLUTION-593-archivos", game, Identify, skip, Ren::ProxyFor(g));
-    const int times = ScreenHertz() >= 160 && !finder ? 3 : 2;
-    if (report.ok && finder &&
-        !(Ren::SetIni(ini, "FrameGen", "FGInput", "plugin") && Ren::SetIni(ini, "FrameGen", "FGOutput", "fsrfg") &&
-          Ren::SetIni(ini, "FrameGen", "EvoGenerator", "true") && Ren::SetIni(ini, "FrameGen", "Enabled", "true") &&
-          Ren::SetIni(ini, "Plugins", "LoadAsiPlugins", "true") &&
-          // the game's own V-Sync holds it to a fraction of the screen's rate (47 in Odyssey and Valheim); a choice already made stays
-          (Ren::GetIni(ini, "V-Sync", "ForceVsync") == "true" || Ren::SetIni(ini, "V-Sync", "ForceVsync", "false")) &&
-          (report.keptSettings || Ren::SetIni(ini, "FrameGen", "EvoMultiplier", std::to_string(times)))))
-        Say(L"\nAVISO: no pude escribir los ajustes del modo sin escalador.");
-    // The finder takes the game's motion blur out and puts the picture that pass reads in its place: in Watch Dogs that is a
-    // mask, red and black. An update keeps the settings file of before, without this; a choice already made stays
-    if (const auto feed = game / Ren::kFinderSettings; report.ok && finder && Ren::GetIni(feed, "SceneFeed", "GameMotionBlur").empty() &&
-                                                       !Ren::SetIni(feed, "SceneFeed", "GameMotionBlur", "1"))
-        Say(L"\nAVISO: no pude escribir el ajuste del desenfoque del modo sin escalador.");
-    if (report.ok && finder && g.dx11 && !report.keptSettings && !Ren::SetIni(ini, "EvoSmooth", "Enabled", "true"))
-        Say(L"\nAVISO: no pude encender el suavizador. Se enciende en el juego con la tecla Supr.");
-    if (report.ok && smooth && !(Ren::SetIni(ini, "FrameGen", "FGInput", "nofg") && Ren::SetIni(ini, "FrameGen", "FGOutput", "nofg") &&
-                                 ((report.keptSettings && wasSmooth) || Ren::SetIni(ini, "EvoSmooth", "Enabled", "true"))))
-        Say(L"\nAVISO: no pude escribir los ajustes del suavizador.");
-    // From only the smoothing to generating with the game's upscaler: the kept settings said not to generate
-    if (report.ok && (!report.keptSettings || wasSmooth) && !finder && !smooth)
-    {
-        bool written = true;
-        if (g.dx12 || g.dx11 || g.vulkan || g.verdict == Ren::Verdict::Unknown)
-        {
-            written = Ren::SetIni(ini, "FrameGen", "EvoMultiplier", std::to_string(times)) && Ren::SetIni(ini, "FrameGen", "EvoGenerator", "true") &&
-                      Ren::SetIni(ini, "FrameGen", "FGOutput", "fsrfg") && Ren::SetIni(ini, "FrameGen", "FGInput", "upscaler") &&
-                      Ren::SetIni(ini, "FrameGen", "Enabled", "true");
-            if (g.dlss && HasRtx())
-                written = written && Ren::SetIni(ini, "Upscalers", "Dx12Upscaler", "dlss") && Ren::SetIni(ini, "Upscalers", "Dx11Upscaler", "dlss") &&
-                          Ren::SetIni(ini, "Upscalers", "VulkanUpscaler", "dlss");
-        }
-        if (!written)
-            Say(L"\nAVISO: no pude escribir los ajustes. Actívalo en el juego: Insert, Frame Gen.");
-    }
-    if (!report.ok)
-        Say(L"\nERROR: " + Wide(report.error));
+    const RectF box(kLeft, 208, kTextWide, 42);
+    SolidBrush inside(C(0, 0.55f));
+    b.g.FillRectangle(&inside, box);
+    Pen edge(C(kBlue, 0.75f), 2);
+    b.g.DrawRectangle(&edge, box);
+    if (typing.empty())
+        b.Write(*plain, 19, kLeft + 20, 229, T(L"Escribe aquí el nombre de tu juego", L"Type your game's name here"), kDim);
     else
     {
-        fs::copy_file(self, game / L"evolution-593-desinstalar.exe", fs::copy_options::overwrite_existing, ec);
-        Say(report.updated ? L"\nLISTO: EVOLUTION-593 actualizado." : L"\nLISTO: EVOLUTION-593 instalado.");
-        if (report.keptSettings)
-            Say(L"Tus ajustes (OptiScaler.ini) se conservaron.");
-        for (const auto& name : report.movedAside)
-            Say(L"Se guardó lo que había antes: " + Wide(name) + L".antes-evolution-593");
-        const bool neural = OfferNeuralRendering(self.parent_path() / L"EVOLUTION-593-archivos" / L"NR-AMD", game, self.parent_path());
-        if (neural && !Ren::SetIni(ini, "Plugins", "LoadAsiPlugins", "true"))
-            Say(L"AVISO: no pude escribir el ajuste que lo carga.");
-        Say(L"\nQUÉ HACER AHORA");
-        int step = 1;
-        const auto next = [&](const std::wstring& what) { Say(L" " + std::to_wstring(step++) + L". " + what); };
-        if (g.dx12 && g.dx11)
-            next(L"Si el juego deja elegir, ábrelo con DirectX 12.");
-        if (smooth)
-        {
-            next(L"En las opciones gráficas del juego apaga el suavizado (FXAA, TXAA...): emborrona la imagen.");
-            next(L"La tecla Supr pone y quita el suavizador. La nitidez se ajusta con Insert, en Mejoras.");
-            next(L"Así no se generan fotogramas. Si los quieres, abre otra vez este instalador y elige N.");
-        }
-        else if (finder)
-            next(L"Entra en una partida: el generador empieza cuando hay una escena en 3D, no en todos los menús.");
-        else
-            next(g.dlss && HasRtx() ? L"En las opciones gráficas del juego enciende DLSS." : L"En las opciones gráficas del juego enciende el escalador (DLSS, FSR o XeSS).");
-        if (finder || smooth)
-            ;
-        else if (g.nvidiaFrames)
-            next(L"Enciende también la generación de fotogramas de NVIDIA del juego: el HUD sale más limpio.");
-        else if (g.ownFrames)
-            next(L"Apaga la generación de fotogramas del juego: la hace EVOLUTION-593.");
-        if (!report.keptSettings && !smooth)
-            next(L"Pulsa Insert para ver el menú. Está puesto en X" + std::to_wstring(times) + L"; en Frame Gen puedes elegir X2, X3 o X4.");
-        else if (!smooth)
-            next(L"Pulsa Insert para ver el menú.");
-        if (finder)
-            next(L"Este modo está en pruebas: si ves manchas o la imagen rara, cuéntalo. No lo uses en juegos en línea.");
-        else if (!g.nvidiaFrames && !smooth)
-            next(L"Si los textos o el mapa dejan rastro: Insert, Frame Gen, Soluciones, HUDFix.");
-        if (neural)
-            next(L"Neural Rendering viene apagado: Insert, Mejoras, Neural Rendering (o la tecla F6). La primera vez tarda en arrancar.");
-        Say(L"\nPara quitarlo: evolution-593-desinstalar.exe en la carpeta del juego.");
+        b.Write(*bold, 19, kLeft + 14, 229, typing, kBright, 0, kTextWide - 80);
+        b.Write(*bold, 20, kLeft + kTextWide - 24, 228, L"\x2715", Over(RectF(kLeft + kTextWide - 48, 208, 48, 42)) ? kBright : kDim, 0.5f);
+        Press(RectF(kLeft + kTextWide - 48, 208, 48, 42), [] { Typed(L""); });
     }
-    Wait();
-    return report.ok ? 0 : 1;
+    const float caret = kLeft + 14 + (typing.empty() ? 0 : min(b.WidthOf(*bold, 19, typing), kTextWide - 80) + 2);
+    SolidBrush blue(C(kBlue));
+    b.g.FillRectangle(&blue, caret, 217.f, 2.f, 24.f);
+
+    const int all = (int) matching.size();
+    const float wide = all > kRows ? kTextWide - 18 : kTextWide;
+    for (int i = 0; i < kRows && firstRow + i < all; i++)
+    {
+        const auto& g = *matching[firstRow + i];
+        const RectF row(kLeft, kListTop + i * kRowHigh, wide, kRowHigh - 4);
+        const bool on = firstRow + i == marked;
+        SolidBrush fill(on ? C(kBlue, 0.22f) : C(0xFFFFFF, Over(row) ? 0.13f : 0.05f));
+        b.g.FillRectangle(&fill, row);
+        if (on)
+            b.g.FillRectangle(&blue, row.X, row.Y, 4.f, row.Height);
+        const float middle = row.Y + row.Height / 2;
+        b.Write(*bold, 18, row.X + 16, middle, g.name, kBright, 0, wide - 250);
+        b.Write(*plain, 15, row.X + wide - 14, middle, std::wstring(T(L"disco ", L"disk ")) + (wchar_t) towupper(g.folder.wstring()[0]) + L":", kDim, 1);
+        if (*g.store)
+            b.Label(row.X + wide - 200, middle - 12.5f, g.store);
+        Press(row, [folder = g.folder] { LookAt(folder); }, on);
+    }
+    if (all > kRows) // where the list is, and the wheel or a click to move it
+    {
+        const RectF track(kLeft + kTextWide - 10, kListTop, 10, kRows * kRowHigh - 4);
+        SolidBrush dark(C(0xFFFFFF, 0.08f)), light(C(0xD9D6C8, 0.6f));
+        b.g.FillRectangle(&dark, track);
+        b.g.FillRectangle(&light, track.X, track.Y + track.Height * firstRow / all, track.Width, track.Height * kRows / all);
+        Press(RectF(track.X - 6, track.Y, 16, track.Height / 2), [] { Scroll(-kRows); });
+        Press(RectF(track.X - 6, track.Y + track.Height / 2, 16, track.Height / 2), [] { Scroll(kRows); });
+    }
+    if (all == 0)
+        b.Lines(*plain, 19, kLeft + 16, kListTop + 24, kTextWide - 32,
+                !searched ? T(L"Buscando tus juegos...", L"Looking for your games...")
+                : typing.empty() ? T(L"No encontré juegos en este PC. Ponlo a mano, aquí abajo.", L"I found no games on this PC. Choose it by hand, below.")
+                                 : T(L"No encuentro ese juego. Prueba con una sola palabra de su nombre, o ponlo a mano, aquí abajo.", L"I can't find that game. Try a single word of its name, or choose it by hand, below."),
+                kAmber);
+
+    const RectF drop(kLeft, 484, kTextWide, 78);
+    Pen dash(C(0x8B8D8C, 0.8f), 2);
+    dash.SetDashStyle(DashStyleDash);
+    b.g.DrawRectangle(&dash, drop);
+    b.Write(*marker, 23, kLeft + 20, 508, T(L"¿No sale en la lista?", L"Not in the list?"), kCream);
+    b.Write(*plain, 17, kLeft + 20, 539, T(L"Arrastra aquí su programa (el .exe), o elige su carpeta.", L"Drag its program (the .exe) here, or choose its folder."), kCream, 0, 560);
+    Button(b, kLeft + kTextWide - 236, 502, 216, T(L"Elegir la carpeta", L"Choose the folder"), PickFolder, false, false, all == 0);
+    b.Lines(*plain, 16, 44, 596, 912,
+            T(L"Solo para juegos de un jugador y de 64 bits. No lo uses en juegos en línea ni con antitrampas.\nSi el mod ya está puesto, se actualiza y tus ajustes se conservan.",
+              L"Only for single player, 64-bit games. Never use it in online games or with anti-cheat.\nIf the mod is already there it is updated, and your settings stay."),
+            kCream);
+}
+
+static void DrawBusy(const Brushes& b)
+{
+    b.Tape(kWide / 2 - 190, 240, 380, 64, T(L"Un momento...", L"One moment..."), 38, -1.5f, 2);
+    for (int i = 0; i < 7; i++)
+        b.Jewel(kWide / 2 - 120 + i * 40.f, 368, i == tick % 7, 12);
+    b.Write(*plain, 19, kWide / 2, 424, phase.load(), kCream, 0.5f, kTextWide);
+}
+
+static void DrawFound(const Brushes& b)
+{
+    const auto& g = plan.game;
+    b.Tape(kLeft, 152, 400, 50, g.program.empty() ? T(L"Mmm...", L"Hmm...") : g.program.stem().wstring(), 28, -1.f, 1);
+    float y = 218;
+    if (!g.program.empty())
+    {
+        const std::pair<const wchar_t*, std::wstring> rows[] = {
+            { T(L"CARPETA", L"FOLDER"), plan.folder.wstring() },
+            { T(L"GRÁFICOS", L"GRAPHICS"), Obra::Api(g) },
+            { T(L"ESCALADOR", L"UPSCALER"), Obra::Scalers(g) },
+        };
+        for (const auto& [name, value] : rows)
+        {
+            b.Label(kLeft, y, name);
+            b.Write(*plain, 17, kLeft + 120, y + 12, value, kBright, 0, kTextWide - 120);
+            y += 34;
+        }
+        y += 14;
+    }
+    b.Jewel(kLeft + 16, y + 17, plan.possible, 15);
+    b.Write(*bold, 24, kLeft + 46, y + 14, plan.headline, plan.sure ? kBlue : plan.possible ? kAmber : kRed, 0, kTextWide - 46);
+    y += 36 + b.Lines(*plain, 17, kLeft + 46, y + 34, kTextWide - 46, plan.detail, kCream) + 14;
+
+    if (plan.possible && plan.ask)
+    {
+        b.Write(*bold, 18, kLeft, y + 10, T(L"¿Las opciones gráficas del juego dejan elegir DLSS, FSR o XeSS?", L"Do the game's graphics options let you choose DLSS, FSR or XeSS?"), kBright, 0, kTextWide);
+        y += 30;
+        struct Choice
+        {
+            Mode mode;
+            const wchar_t* text;
+        };
+        const Choice choices[] = { { Mode::Upscaler, T(L"Sí, puedo elegir uno", L"Yes, I can choose one") },
+                                   { Mode::Finder, T(L"No trae ninguno", L"It has none") },
+                                   { Mode::Smooth, T(L"Solo quiero el suavizador", L"I only want the smoother") } };
+        float x = kLeft;
+        for (const auto& c : choices)
+        {
+            if (c.mode == Mode::Smooth && !plan.canSmooth)
+                continue;
+            Button(b, x, y, 270, c.text, [mode = c.mode] { plan.mode = mode; Show(Screen::Found); }, plan.mode == c.mode);
+            x += 290;
+        }
+        y += 54;
+    }
+    const wchar_t* about = nullptr;
+    if (plan.possible && plan.mode == Mode::Finder)
+        about = plan.wasFinder ? T(L"El modo sin escalador ya está puesto en este juego. Si falta MFG Unlocker, se descarga de la página de su autor.",
+                                   L"The mode without an upscaler is already in this game. If MFG Unlocker is missing, it is downloaded from its author's page.")
+                               : T(L"Modo sin escalador, en pruebas. Usa MFG Unlocker 1.8.1, gratuito, de dashdogy (licencia MIT). Si no lo tienes, al instalar se descarga de su página de GitHub.",
+                                   L"Mode without an upscaler, being tested. It uses MFG Unlocker 1.8.1, free, by dashdogy (MIT licence). If you don't have it, installing downloads it from its GitHub page.");
+    else if (plan.possible && plan.mode == Mode::Smooth)
+        about = T(L"Bordes limpios y nitidez, sin crear fotogramas.", L"Clean edges and sharpness, without extra frames.");
+    if (about != nullptr)
+        y += b.Lines(*plain, 16, kLeft, y, kTextWide, about, kDim) + 10;
+    if (plan.possible && plan.neural)
+    {
+        b.Put(neural ? Pieces::SwitchOn : Pieces::SwitchOff, kLeft + 20, y + 24, 0.8f);
+        b.Write(*bold, 17, kLeft + 54, y + 14, T(L"Poner también Neural Rendering (en pruebas en Radeon)", L"Neural Rendering too (being tested on Radeon)"), kBright);
+        b.Write(*plain, 15, kLeft + 54, y + 34, T(L"Ocupa cerca de 1 GB y baja los fotogramas. Necesita nvngx_dlssnr.dll, de un juego con DLSS 5.", L"It takes about 1 GB and lowers the frame rate. It needs nvngx_dlssnr.dll, from a game with DLSS 5."), kDim, 0, kTextWide - 54);
+        Press(RectF(kLeft, y, kTextWide, 48), [] { neural = !neural; Show(Screen::Found); });
+    }
+
+    Button(b, 40, 606, 220, T(L"Elegir otro juego", L"Choose another game"), [] { Show(Screen::Pick); }, !plan.possible, false, !plan.possible);
+    if (plan.possible)
+        Button(b, 700, 606, 260, plan.installed ? T(L"Actualizar", L"Update") : T(L"Instalar", L"Install"), StartInstall, true, plan.mode == Mode::None, true);
+}
+
+static void DrawDone(const Brushes& b)
+{
+    b.Tape(kLeft, 152, 380, 54, outcome.updated ? T(L"¡Actualizado!", L"Updated!") : T(L"¡Instalado!", L"Installed!"), 34, -1.2f, 1);
+    float y = 226;
+    b.Write(*bold, 19, kLeft, y + 8, T(L"Qué hacer ahora", L"What to do now"), kBlue);
+    y += 32;
+    int n = 1;
+    for (const auto& step : outcome.steps)
+    {
+        b.Write(*marker, 21, kLeft + 6, y + 12, std::to_wstring(n++), kCream);
+        y += max(26.f, b.Lines(*plain, 17, kLeft + 36, y, kTextWide - 36, step, kBright)) + 7;
+    }
+    y += 8;
+    for (const auto& warning : outcome.warnings)
+        y += b.Lines(*plain, 16, kLeft, y, kTextWide, warning, kAmber) + 5;
+    for (const auto& note : outcome.notes)
+        y += b.Lines(*plain, 15, kLeft, y, kTextWide, note, kDim) + 4;
+    b.Lines(*plain, 15, kLeft, y, kTextWide, T(L"Para quitarlo: evolution-593-desinstalar.exe, en la carpeta del juego.", L"To remove it: evolution-593-desinstalar.exe, in the game's folder."), kDim);
+    Button(b, 40, 606, 220, T(L"Abrir la carpeta", L"Open the folder"), [] { OpenFolder(plan.folder); });
+    Button(b, 280, 606, 220, T(L"Otro juego", L"Another game"), [] { Show(Screen::Pick); });
+    Button(b, 700, 606, 260, T(L"Cerrar", L"Close"), Close, true, false, true);
+}
+
+static void DrawFailed(const Brushes& b)
+{
+    b.Tape(kLeft, 158, 330, 54, T(L"No salió", L"It didn't work"), 32, -1.2f, 2);
+    b.Lines(*plain, 19, kLeft, 240, kTextWide, problem, kAmber);
+    Button(b, 40, 606, 220, T(L"Volver", L"Back"), [] { Show(leaving.empty() ? Screen::Found : Screen::Leave); }, true, gone, true);
+    Button(b, 700, 606, 260, T(L"Cerrar", L"Close"), Close);
+}
+
+static void DrawLeave(const Brushes& b)
+{
+    b.Tape(kLeft, 158, 460, 54, T(L"¿Quitar el mod?", L"Remove the mod?"), 32, -1.2f, 1);
+    b.Label(kLeft, 236, T(L"CARPETA", L"FOLDER"));
+    b.Write(*plain, 17, kLeft + 120, 248, leaving.wstring(), kBright, 0, kTextWide - 120);
+    b.Lines(*plain, 18, kLeft, 286, kTextWide,
+            std::wstring(T(L"Se quita todo lo del mod y el juego queda como antes, sin restos. Cierra el juego primero.", L"All of the mod goes away and the game is left as it was. Close the game first.")) +
+                (hasReShade ? T(L"\nReShade también se quita, con sus efectos y sus presets. Va a la Papelera, por si lo quieres recuperar.", L"\nReShade goes too, with its effects and presets, to the recycle bin in case you want it back.") : L""),
+            kCream);
+    if (hasData)
+    {
+        b.Put(keepData ? Pieces::SwitchOn : Pieces::SwitchOff, kLeft + 24, 414);
+        b.Write(*bold, 18, kLeft + 66, 402, T(L"Conservar la carpeta EVOLUTION-593", L"Keep the folder EVOLUTION-593"), kBright);
+        b.Write(*plain, 16, kLeft + 66, 426, keepData ? T(L"Se queda, con tus grabaciones y medidas.", L"It stays, with your recordings and measurements.")
+                         : T(L"Se borra: va a la Papelera. Enciéndelo si quieres guardar tus grabaciones y medidas.", L"It is deleted, to the recycle bin. Turn this on to keep your recordings and measurements."), kDim, 0, kTextWide - 66);
+        Press(RectF(kLeft, 380, kTextWide, 64), [] { keepData = !keepData; Show(Screen::Leave); });
+    }
+    Button(b, 40, 606, 220, T(L"Dejarlo", L"Keep it"), Close, false, false, true);
+    Button(b, 700, 606, 260, T(L"Quitar", L"Remove"), StartLeaving, true);
+}
+
+static void DrawLeft(const Brushes& b)
+{
+    b.Tape(kLeft, 158, 330, 54, T(L"Quitado", L"Removed"), 32, -1.2f, 1);
+    b.Lines(*plain, 19, kLeft, 240, kTextWide, T(L"El juego está como antes. Este programa se borra solo al cerrar esta ventana.", L"The game is as it was. This program deletes itself when you close this window."), kCream);
+    Button(b, 40, 606, 220, T(L"Abrir la carpeta", L"Open the folder"), [] { OpenFolder(leaving); });
+    Button(b, 700, 606, 260, T(L"Cerrar", L"Close"), Close, true, false, true);
+}
+
+static void Draw(Graphics& g, float scale)
+{
+    g.SetInterpolationMode(InterpolationModeHighQualityBilinear);
+    g.SetPixelOffsetMode(PixelOffsetModeHalf);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+    g.ScaleTransform(scale, scale);
+    const Brushes b { g };
+    spots.clear();
+
+    b.Sheet(0, 0, kWide, kHigh);
+    b.Put(Pieces::Drip, 962, 60, 0.9f);
+    b.Tape(44, 34, 400, 66, L"EVOLUTION-593", 42, -2.f);
+    b.Label(464, 62, std::wstring(leaving.empty() ? T(L"INSTALADOR ", L"INSTALLER ") : T(L"DESINSTALADOR ", L"UNINSTALLER ")) + Obra::Wide(EVO_VERSION_STR));
+    const auto language = [&](const wchar_t* name, float x, bool spanish)
+    {
+        const RectF box(x, 54, 78, 36);
+        b.Write(*bold, 17, x + 39, 72, name, Ren::spanish == spanish ? kBright : Over(box) ? kCream : 0x8B8D8C, 0.5f);
+        Press(box, [spanish]
+              {
+                  Ren::spanish = spanish;
+                  if (screen == Screen::Found)
+                      Obra::Judge(plan);
+                  InvalidateRect(window, nullptr, FALSE);
+              });
+    };
+    // What the finished work says is already written in one language
+    if (screen != Screen::Busy && screen != Screen::Done && screen != Screen::Failed)
+    {
+        language(L"Español", 774, true);
+        b.Write(*plain, 17, 859, 72, L"/", kDim, 0.5f);
+        language(L"English", 866, false);
+    }
+    b.Well(40, 130, 920, 450);
+
+    switch (screen)
+    {
+    case Screen::Pick: DrawPick(b); break;
+    case Screen::Busy: DrawBusy(b); break;
+    case Screen::Found: DrawFound(b); break;
+    case Screen::Done: DrawDone(b); break;
+    case Screen::Failed: DrawFailed(b); break;
+    case Screen::Leave: DrawLeave(b); break;
+    case Screen::Left: DrawLeft(b); break;
+    }
+}
+
+static void Paint()
+{
+    PAINTSTRUCT paint;
+    const HDC to = BeginPaint(window, &paint);
+    RECT r;
+    GetClientRect(window, &r);
+    if (r.right > 0 && r.bottom > 0)
+    {
+        Bitmap page(r.right, r.bottom, PixelFormat32bppPARGB);
+        {
+            Graphics g(&page);
+            Draw(g, r.right / kWide);
+        }
+        Graphics out(to);
+        out.DrawImage(&page, 0, 0, r.right, r.bottom);
+    }
+    EndPaint(window, &paint);
+}
+
+static Spot* SpotAt(const PointF& at)
+{
+    for (auto& s : spots)
+        if (s.box.Contains(at))
+            return &s;
+    return nullptr;
+}
+
+static LRESULT CALLBACK Handle(HWND hwnd, UINT message, WPARAM w, LPARAM l)
+{
+    switch (message)
+    {
+    case WM_PAINT: Paint(); return 0;
+    case WM_ERASEBKGND: return 1;
+    case WM_TIMER:
+        if (screen == Screen::Busy)
+        {
+            tick++;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    case WM_MOUSEMOVE:
+    {
+        const Spot* before = SpotAt(mouse);
+        const float s = Scale();
+        mouse = PointF(GET_X_LPARAM(l) / s, GET_Y_LPARAM(l) / s);
+        if (SpotAt(mouse) != before)
+            InvalidateRect(hwnd, nullptr, FALSE);
+        TRACKMOUSEEVENT leave { sizeof(leave), TME_LEAVE, hwnd, 0 };
+        TrackMouseEvent(&leave);
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        mouse = PointF(-1, -1);
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return 0;
+    case WM_SETCURSOR:
+        if (LOWORD(l) == HTCLIENT)
+        {
+            SetCursor(LoadCursorW(nullptr, SpotAt(mouse) ? IDC_HAND : IDC_ARROW));
+            return TRUE;
+        }
+        break;
+    case WM_LBUTTONUP:
+    {
+        const float s = Scale();
+        if (const Spot* spot = SpotAt(PointF(GET_X_LPARAM(l) / s, GET_Y_LPARAM(l) / s)))
+        {
+            const auto act = spot->act; // drawing again clears the list
+            act();
+        }
+        return 0;
+    }
+    case WM_MOUSEWHEEL:
+        if (screen == Screen::Pick)
+            Scroll(GET_WHEEL_DELTA_WPARAM(w) > 0 ? -1 : 1);
+        return 0;
+    case WM_CHAR:
+        if (screen != Screen::Pick)
+            return 0;
+        if (w == VK_BACK && !typing.empty())
+            Typed(typing.substr(0, typing.size() - 1));
+        else if (w == 22 && OpenClipboard(hwnd)) // Ctrl+V
+        {
+            std::wstring pasted;
+            if (const HANDLE data = GetClipboardData(CF_UNICODETEXT))
+                if (const auto* text = (const wchar_t*) GlobalLock(data))
+                {
+                    pasted = std::wstring(text).substr(0, 60);
+                    GlobalUnlock(data);
+                }
+            CloseClipboard();
+            std::erase_if(pasted, [](wchar_t c) { return c < 32; });
+            Typed(typing + pasted);
+        }
+        else if (w >= 32 && w != 127)
+            Typed(typing + (wchar_t) w);
+        return 0;
+    case kGames:
+    {
+        const std::unique_ptr<std::vector<Juegos::Game>> found((std::vector<Juegos::Game>*) l);
+        const fs::path was = marked < (int) matching.size() ? matching[marked]->folder : fs::path();
+        matching.clear();
+        games = std::move(*found);
+        searched = w != 0;
+        Filter();
+        // More games have come in between: the mark stays on the same one, unless it was on the first, untouched
+        if (marked > 0)
+            for (int i = 0; i < (int) matching.size(); i++)
+                if (matching[i]->folder == was)
+                    marked = i;
+        Mark(0);
+        return 0;
+    }
+    case WM_KEYDOWN:
+        if (screen == Screen::Pick && (w == VK_UP || w == VK_DOWN || w == VK_PRIOR || w == VK_NEXT))
+            Mark(w == VK_UP ? -1 : w == VK_DOWN ? 1 : w == VK_PRIOR ? -kRows : kRows);
+        else if (w == VK_ESCAPE && screen == Screen::Pick && !typing.empty())
+            Typed(L"");
+        else if (w == VK_ESCAPE && screen != Screen::Busy)
+            Close();
+        else if (w == VK_RETURN)
+            for (const auto& s : spots)
+                if (s.primary)
+                {
+                    const auto act = s.act;
+                    act();
+                    break;
+                }
+        return 0;
+    case WM_DROPFILES:
+    {
+        wchar_t path[32768] {};
+        const bool good = DragQueryFileW((HDROP) w, 0, path, 32768) > 0;
+        DragFinish((HDROP) w);
+        if (good && leaving.empty() && screen != Screen::Busy)
+            LookAt(path);
+        return 0;
+    }
+    case kFinished:
+        if (worker.joinable())
+            worker.join();
+        Show((Screen) w);
+        return 0;
+    case kPickDll: fromDll = NrAmd::PickDll(); return 0;
+    case WM_DPICHANGED:
+    {
+        const RECT* r = (const RECT*) l;
+        SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+    }
+    case WM_CLOSE:
+        if (screen != Screen::Busy) // half way through the copy is no moment to leave
+            DestroyWindow(hwnd);
+        return 0;
+    case WM_DESTROY: PostQuitMessage(0); return 0;
+    }
+    return DefWindowProcW(hwnd, message, w, l);
+}
+
+static void Print(const std::wstring& text)
+{
+    const std::wstring line = text + L"\r\n";
+    const int n = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), (int) line.size(), nullptr, 0, nullptr, nullptr);
+    std::string bytes(n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, line.c_str(), (int) line.size(), bytes.data(), n, nullptr, nullptr);
+    DWORD written = 0;
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), bytes.data(), n, &written, nullptr);
+}
+static void Print(const Obra::Plan& p)
+{
+    Print(p.game.program.wstring() + L" | " + Obra::Api(p.game) + L" | " + Obra::Scalers(p.game) + L" | " + p.headline + L": " + p.detail);
+}
+
+// The last thing left in the game's folder. A program can't delete its own file while it runs: the system's command line
+// does, a moment after this one closes
+static void DeleteMyself()
+{
+    if (!gone || leaving.empty())
+        return;
+    wchar_t system[MAX_PATH] {};
+    GetSystemDirectoryW(system, MAX_PATH);
+    std::wstring line = L"\"" + std::wstring(system) + L"\\cmd.exe\" /d /v:off /c \"ping -n 3 127.0.0.1 >nul & del /f /q \"%EVO_QUITAR%\"\"";
+    SetEnvironmentVariableW(L"EVO_QUITAR", self.c_str()); // the path goes apart: it can have any character in it
+    STARTUPINFOW start { sizeof(start) };
+    PROCESS_INFORMATION process {};
+    if (CreateProcessW((fs::path(system) / L"cmd.exe").c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, system, &start, &process))
+    {
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    }
+}
+
+static int WithoutWindow(int argc, wchar_t** argv, bool uninstall)
+{
+    if (uninstall)
+    {
+        const auto wrong = Obra::Uninstall(leaving, argc > 2 && std::wstring(argv[2]) == L"conservar");
+        Print(wrong.empty() ? T(L"QUITADO", L"REMOVED") : wrong);
+        gone = Ren::ReadManifest(leaving).empty();
+        DeleteMyself();
+        return wrong.empty() ? 0 : 1;
+    }
+    auto p = Obra::Look(argc > 2 ? argv[2] : L"", Source());
+    Print(p);
+    const std::wstring mode = argc > 3 ? argv[3] : L"";
+    if (!mode.empty())
+        p.mode = mode == L"sin-escalador" ? Mode::Finder : mode == L"suavizador" ? Mode::Smooth : Mode::Upscaler;
+    if (!p.possible || p.mode == Mode::None)
+        return 1;
+    // radeon3 or radeon4: with Neural Rendering, for that generation even when this PC has another card
+    const std::wstring radeon = argc > 4 ? argv[4] : L"";
+    if (radeon == L"radeon3" || radeon == L"radeon4")
+        p.neural = radeon.back() - L'0';
+    const auto o = Obra::Install(p, !radeon.empty(), self, [](const wchar_t* what) { Print(what); }, [] { return fs::path(); });
+    Print(o.ok ? o.updated ? L"ACTUALIZADO" : L"INSTALADO" : L"ERROR: " + o.error);
+    for (const auto& list : { o.steps, o.warnings, o.notes })
+        for (const auto& line : list)
+            Print(L"  " + line);
+    return o.ok ? 0 : 1;
+}
+
+#ifdef EVO_FOTOS
+// Pictures of every screen without opening a window, to check how it looks: <this> --fotos <folder> [game...]
+static int Photos(int argc, wchar_t** argv)
+{
+    const fs::path to = argv[2];
+    CLSID png {};
+    CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}", &png);
+    const auto shoot = [&](const std::wstring& name, Screen s)
+    {
+        screen = s;
+        Bitmap page((INT) kWide, (INT) kHigh, PixelFormat32bppPARGB);
+        {
+            Graphics g(&page);
+            Draw(g, 1.f);
+        }
+        page.Save((to / (name + L".png")).c_str(), &png, nullptr);
+    };
+    {
+        Bitmap page(256, 256, PixelFormat32bppARGB);
+        {
+            Graphics g(&page);
+            g.SetSmoothingMode(SmoothingModeAntiAlias);
+            g.SetInterpolationMode(InterpolationModeHighQualityBilinear);
+            const Brushes b { g };
+            b.Sheet(8, 8, 240, 240, true);
+            b.Tape(22, 84, 212, 104, L"593", 104, -4.f);
+        }
+        page.Save((to / L"icono.png").c_str(), &png, nullptr); // instalador.ico is made from it
+    }
+    for (const bool es : { true, false })
+    {
+        Ren::spanish = es;
+        const std::wstring end = es ? L"-es" : L"-en";
+        leaving.clear();
+        if (games.empty())
+            Juegos::Find([](const auto& all, bool) { games = all; });
+        Typed(L"");
+        shoot(L"1-elegir" + end, Screen::Pick);
+        Typed(L"re");
+        shoot(L"1-elegir-letras" + end, Screen::Pick);
+        Typed(L"zelda");
+        searched = true;
+        shoot(L"1-elegir-nada" + end, Screen::Pick);
+        phase = T(L"Copiando los archivos...", L"Copying the files...");
+        tick = 2;
+        shoot(L"2-espera" + end, Screen::Busy);
+        for (int i = 3; i < argc; i++)
+        {
+            plan = Obra::Look(argv[i], Source());
+            shoot(L"3-juego" + std::to_wstring(i - 2) + end, Screen::Found);
+        }
+        outcome = {};
+        outcome.warnings = { T(L"No pude copiar el desinstalador al juego.", L"I couldn't copy the uninstaller to the game.") };
+        outcome.notes = { T(L"Tus ajustes se conservaron.", L"Your settings were kept.") };
+        outcome.steps = { T(L"En las opciones gráficas del juego enciende DLSS.", L"Turn on DLSS in the game's graphics options."),
+                          T(L"Apaga la generación de fotogramas del juego: la hace EVOLUTION-593.", L"Turn off the game's own frame generation: EVOLUTION-593 does it."),
+                          T(L"Pulsa Insert para abrir el menú. En la placa Generador eliges el modelo y X2, X3 o X4.", L"Press Insert to open the menu. The Generator plate has the model and X2, X3 or X4.") };
+        shoot(L"4-listo" + end, Screen::Done);
+        problem = T(L"No se pudo escribir dxgi.dll. Cierra el juego y vuelve a intentarlo.", L"Could not write dxgi.dll. Close the game and try again.");
+        shoot(L"5-fallo" + end, Screen::Failed);
+        leaving = L"C:\\Juegos\\Mi juego";
+        hasReShade = hasData = true;
+        shoot(L"6-quitar" + end, Screen::Leave);
+        shoot(L"7-quitado" + end, Screen::Left);
+    }
+    return 0;
+}
+#endif
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
+{
+    module = instance;
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    wchar_t name[32768] {};
+    GetModuleFileNameW(nullptr, name, 32768);
+    self = name;
+    int argc = 0;
+    wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    const std::wstring first = argc > 1 ? argv[1] : L"";
+
+    const bool uninstall = Ren::Has(Ren::Lower(self.filename().wstring()), L"desinstalar");
+    if (uninstall)
+    {
+        leaving = self.parent_path();
+        hasReShade = Obra::HasReShade(leaving);
+        hasData = Obra::HasData(leaving);
+        keepData = Obra::HasRecordings(leaving); // made on purpose: not deleted unless asked
+        screen = Screen::Leave;
+    }
+    if (first == L"--revisar")
+    {
+        for (int i = 2; i < argc; i++)
+            Print(Obra::Look(argv[i], Source()));
+        return 0;
+    }
+    if (first == L"--juegos")
+    {
+        const auto show = [&](const std::vector<Juegos::Game>& all)
+        {
+            for (const auto& g : all)
+                if (Juegos::Matches(g, argc > 2 ? argv[2] : L""))
+                    Print(g.name + L" | " + g.store + L" | " + g.folder.wstring());
+        };
+        if (argc > 3)
+        {
+            Juegos::List list;
+            list.Epic(argv[3]);
+            show(list.games);
+        }
+        else
+            Juegos::Find([&](const auto& all, bool done) { done ? show(all) : Print(std::to_wstring(all.size()) + L" en las tiendas"); });
+        return 0;
+    }
+    if (first == L"--sin-ventana")
+        return WithoutWindow(argc, argv, uninstall);
+
+    ULONG_PTR token = 0;
+    const GdiplusStartupInput input;
+    if (GdiplusStartup(&token, &input, nullptr) != Ok || !Load(instance))
+        return 1;
+#ifdef EVO_FOTOS
+    if (first == L"--fotos" && argc > 2)
+        return Photos(argc, argv);
+#endif
+
+    WNDCLASSEXW kind { sizeof(kind) };
+    kind.lpfnWndProc = Handle;
+    kind.hInstance = instance;
+    kind.hIcon = LoadIconW(instance, L"EVO_ICONO");
+    kind.lpszClassName = L"EVOLUTION-593-instalador";
+    RegisterClassExW(&kind);
+
+    // As big as the design at this screen's scale, or what fits
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    RECT area {};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+    const UINT dpi = GetDpiForSystem();
+    const float s = min(dpi / 96.f, min((area.right - area.left) * 0.95f / kWide, (area.bottom - area.top) * 0.9f / kHigh));
+    RECT r { 0, 0, (LONG) (kWide * s), (LONG) (kHigh * s) };
+    AdjustWindowRectExForDpi(&r, style, FALSE, 0, dpi);
+    const int w = r.right - r.left, h = r.bottom - r.top;
+    window = CreateWindowExW(0, kind.lpszClassName, uninstall ? T(L"Quitar EVOLUTION-593", L"Remove EVOLUTION-593") : T(L"Instalar EVOLUTION-593", L"Install EVOLUTION-593"), style,
+                             area.left + (area.right - area.left - w) / 2, area.top + (area.bottom - area.top - h) / 2, w, h, nullptr, nullptr, instance, nullptr);
+    if (!window)
+        return 1;
+    const BOOL dark = TRUE;
+    DwmSetWindowAttribute(window, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
+    DragAcceptFiles(window, TRUE);
+    SetTimer(window, 1, 140, nullptr);
+    ShowWindow(window, SW_SHOW);
+    if (!uninstall)
+        SearchGames();
+    if (!uninstall && !first.empty())
+        LookAt(first);
+
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0)
+    {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    if (worker.joinable())
+        worker.join();
+    DeleteMyself();
+    // The brushes and pictures have to go before GDI+ does
+    marker.reset(), bold.reset(), plain.reset(), typed.reset(), fonts.reset(), sheet.reset();
+    GdiplusShutdown(token);
+    return 0;
 }

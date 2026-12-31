@@ -4,8 +4,6 @@
 #include <Config.h>
 #include <State.h>
 #include <low_latency/input/input_common.h>
-#include <misc/IlionDynamicMfg.h>
-#include <misc/FrameLimit.h>
 
 XeFG_DynamicMFG::Result XeFG_DynamicMFG::Update(int targetCount, int framesToInterpolate, bool generationOff,
                                                 double presentWaitMs, HWND window)
@@ -14,28 +12,12 @@ XeFG_DynamicMFG::Result XeFG_DynamicMFG::Update(int targetCount, int framesToInt
     auto& state = State::Instance();
 
     Result result;
-    result.dynamic = Allowed();
+    result.dynamic = config->FGXeFGDynamicMFG.value_or_default() && !config->FGFollowsGame();
     result.ownChange = result.dynamic && _active;
     result.count = targetCount;
 
     if (result.dynamic)
     {
-        if (!_active)
-        {
-            // A newly selected Dynamic mode must not spend its settling window generating at the old manual maximum.
-            _count.Restart();
-            _cap.Reset();
-            _capActive = false;
-            _unfocused = false;
-            state.xefgDynamicCapFps = 0.0f;
-            InputCommon::take_sleep_ms();
-            FrameLimit::takeSleepMs();
-            _active = true;
-            result.ownChange = true; // Apply live; no WAR context reset on entry.
-            result.count = 1; // SDK generated count: one generated frame = 2X.
-            result.generationOff = false;
-            return result;
-        }
         const auto now = Util::MillisecondsNow();
         const auto target = TargetFps(now, window);
         const int count1 = framesToInterpolate >= 1 ? std::min(framesToInterpolate, targetCount) : targetCount;
@@ -43,7 +25,7 @@ XeFG_DynamicMFG::Result XeFG_DynamicMFG::Update(int targetCount, int framesToInt
         const auto refresh = DisplayRefreshFps(now, window);
 
         // What the game waited in OptiScaler: the low latency / FPS limiter sleep and the output's present path
-        const double sleepMs = InputCommon::take_sleep_ms() + FrameLimit::takeSleepMs(); // also OptiScaler's limiter, which holds a target cap
+        const double sleepMs = InputCommon::take_sleep_ms();
 
         // In the background the game is throttled: keep the count, start over once it is back in front
         const int focus = Focused(window);
@@ -65,7 +47,7 @@ XeFG_DynamicMFG::Result XeFG_DynamicMFG::Update(int targetCount, int framesToInt
             LOG_INFO("Dynamic MFG: the game's window is back in front, starting over at {}X", current + 1);
             _unfocused = false;
             _count.Reset();
-            _cap.Restart(); // ILION 1.5 (nightly): keeps what failed step downs taught
+            _cap.Restart();
             _capActive = false;
         }
         const double waitMs = sleepMs + presentWaitMs;
@@ -79,16 +61,46 @@ XeFG_DynamicMFG::Result XeFG_DynamicMFG::Update(int targetCount, int framesToInt
 
         int count = current;
 
-        // R3: the same cost-aware hysteresis drives target-only and the optional existing cap.
-        if (_capActive != cap)
-            _count.Restart();
-        count = _count.Update({ now, state.lastFGFrameTime, waitMs, target, refresh,
-                               cap ? target : config->FramerateLimit.value_or_default(), targetCount, current,
-                               cap ? 1 : rounding, cap ? 1 : minCount });
+        if (cap)
+        {
+            // The lowest count that holds the cap: any shortfall steps up, no rounding band and no 1X
+            if (!_capActive)
+                _cap.Reset();
+
+            count = _cap.Update({ now, state.lastFGFrameTime, sleepMs, target, targetCount, count1 });
+
+            if (count != current || now - _logMs >= 5000.0)
+            {
+                static constexpr const char* reasons[] = { "", "up", "down", "try down", "undo" };
+                const auto reason = _cap.LastReason();
+                const auto change = count != current ? std::format(" -> {}X", count + 1) : std::string();
+                const auto why = reason != XeFG_DynamicCap::Reason::None ? std::format(" ({})", reasons[(int) reason])
+                                                                         : std::string();
+
+                // Changes at info level, the state every 5 s at debug level
+                spdlog::log(count != current ? spdlog::level::info : spdlog::level::debug,
+                            __FUNCTION__ " Dynamic MFG {}X{}{}: presented {:.1f} fps, target {:.1f} as cap, "
+                                         "reachable {:.1f} fps, back-off {:.0f} s",
+                            current + 1, change, why, _cap.PresentedFps(), target, _cap.ReachableFps(),
+                            _cap.BackoffMs() / 1000.0);
+
+                _logMs = now;
+            }
+        }
+        else
+        {
+            // Coming back from the cap: start the averages over, keep what was learned
+            if (_capActive)
+                _count.Restart();
+
+            count =
+                _count.Update({ now, state.lastFGFrameTime, waitMs, target, refresh,
+                                config->FramerateLimit.value_or_default(), targetCount, current, rounding, minCount });
+        }
 
         _capActive = cap;
 
-        if (count != current || now - _logMs >= 5000.0)
+        if (!cap && (count != current || now - _logMs >= 5000.0))
         {
             static constexpr const char* reasons[] = { "", "up", "down", "try down", "undo", "no gain, back" };
             static constexpr const char* roundings[] = { "at most", "around", "at least" };
@@ -99,7 +111,7 @@ XeFG_DynamicMFG::Result XeFG_DynamicMFG::Update(int targetCount, int framesToInt
 
             // Changes at info level, the state every 5 s at debug level
             spdlog::log(count != current ? spdlog::level::info : spdlog::level::debug,
-                        __FUNCTION__ " Dynamic MFG R3 {}X{}{}: estimated output {:.1f} fps, target {:.1f} (set {:.1f}, "
+                        __FUNCTION__ " Dynamic MFG {}X{}{}: presented {:.1f} fps, target {:.1f} (set {:.1f}, "
                                      "rounding {}, {}, refresh {:.0f}), one step less {:.1f}, waits {:.0f}%, "
                                      "frame cost {:.2f} ms, back-off {:.0f} s",
                         current + 1, change, why, _count.PresentedFps(), _count.TargetFps(), target,
@@ -122,30 +134,16 @@ XeFG_DynamicMFG::Result XeFG_DynamicMFG::Update(int targetCount, int framesToInt
 
     // The cap is set every frame Dynamic runs, also a new FG context mustn't inherit it
     if (!result.dynamic)
-    {
         state.xefgDynamicCapFps = 0.0f;
-        state.lastFGPresentMs = 0.0;
-        InputCommon::take_sleep_ms();
-        FrameLimit::takeSleepMs();
-    }
 
     _active = result.dynamic;
     return result;
 }
 
-bool XeFG_DynamicMFG::Allowed()
-{
-    auto config = Config::Instance();
-    auto& state = State::Instance();
-    return state.activeFgOutput == FGOutput::XeFG && config->FGXeFGDynamicMFG.value_or_default() &&
-           !config->FGFollowsGame() && state.swapchainInteropApi != SwapchainInteropApi::VkwDx12;
-}
-
 void XeFG_DynamicMFG::Restart()
 {
-    _active = false;
     _count.Restart();
-    _cap.Restart(); // ILION 1.5 (nightly): keeps what failed step downs taught
+    _cap.Restart();
 }
 
 int XeFG_DynamicMFG::Focused(HWND window)
@@ -188,7 +186,7 @@ float XeFG_DynamicMFG::TargetFps(double nowMs, HWND window)
     // OptiScaler's FPS limit counts the presented frames, a target above it can't be reached
     const auto limit = Config::Instance()->FramerateLimit.value_or_default();
 
-    if (auto target = IlionDynamicMfg::TargetFps(); target > 0.0f)
+    if (auto target = Config::Instance()->FGXeFGFramerateTargetDMFG.value_or_default(); target > 0.0f)
         return limit > 0.0f ? std::min(target, limit) : target;
 
     if (limit > 0.0f)

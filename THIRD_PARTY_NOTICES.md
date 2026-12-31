@@ -2,7 +2,7 @@
 
 EVOLUTION-593 uses the components below. They belong to their authors and keep their own licences; the GPL-3.0 of this
 repository does not replace them. Every copyright notice inside those files is kept as it came. This list is based on
-the ones made by OptiScaler and ILION. It is not legal advice.
+the one made by OptiScaler. It is not legal advice.
 
 ## 1. Git submodules (not stored in this repository)
 
@@ -36,17 +36,17 @@ of them carry (AMD FidelityFX, Intel XeSS, NVAPI), are downloaded from their own
 | `external/nlohmann` | JSON for Modern C++ | MIT (Niels Lohmann) |
 | `external/freetype` | FreeType 2.13.3 headers | FreeType Licence (FTL) or GPLv2, at the choice of the user; `LICENSE.TXT`, `docs/FTL.TXT` and `docs/GPLv2.TXT` in the folder |
 | `OptiScaler/menu/font` | Hack typeface by Source Foundry, <https://github.com/source-foundry/Hack>, as a font file and as data in two headers | MIT for the work of the Hack project and Bitstream Vera Licence for Bitstream Vera Sans Mono, on which it is based; `LICENSE.md` in the folder |
-| `OptiScaler/menu/font` (added by ILION) | Russo One by Jovanny Lemonad and Share Tech Mono by Carrois Type Design, from Google Fonts <https://github.com/google/fonts>, as data in `RussoOne_Compressed.h` and `ShareTechMono_Compressed.h`, embedded unchanged | SIL Open Font License 1.1, Reserved Font Names "Russo" and "Share"; `OFL-RussoOne.txt` and `OFL-ShareTechMono.txt` in the folder |
 | `OptiScaler/include/flag-set-cpp` | flag-set-cpp by Mart Somermaa, <https://github.com/mrts/flag-set-cpp> | MIT, `LICENCE` in the folder |
 | `OptiScaler/include/sha1` | SHA-1 by Steve Reid and others | Public domain, as the file states |
 | `OptiScaler/include/spdlog_sink` | Log sink by OptiScaler, adapted from spdlog | MIT (Gabi Melman); the `LICENSE` of spdlog is in the folder |
 | `OptiScaler/include/d3dx/d3dx12.h` | D3D12 helper structures | MIT, notice in the file |
 | `external/reshade/include` | Add-on API headers of ReShade 6.8.0, <https://github.com/crosire/reshade> | BSD 3-Clause, `external/reshade/LICENSE.md` |
-| `OptiScaler/menu/font` (EVOLUTION-593) | Permanent Marker by Font Diner, <https://github.com/google/fonts/tree/main/apache/permanentmarker>, embedded in the DLL | Apache License 2.0, `Apache-PermanentMarker.txt` in the folder |
+| `OptiScaler/menu/mesa/marker.ttf` | Permanent Marker by Font Diner, <https://github.com/google/fonts/tree/main/apache/permanentmarker>, embedded in the DLL and the installer | Apache License 2.0, `OptiScaler/menu/font/Apache-PermanentMarker.txt` |
 | `OptiScaler/misc/renegado/stb_image.h` | stb_image by Sean Barrett | MIT or public domain, at the end of the file |
 | `plugin_sdk` | Plugin SDK of OptiScaler | MIT, `LICENSE` in the folder |
 | `external/MFG-Unlocker/RTX40MFG-UI.ini` | Settings for MFG Unlocker | MIT (Michael Robles), `LICENSE.txt` in the folder |
 | `OptiScaler/inputs/NVNGX_Compat.h`, `NVNGX_Compat_Vk.h` | What OptiScaler needs on top of the official NVIDIA headers; written for this repository | GPL-3.0, as the rest |
+| `OptiScaler/dlssnr/nvidia` | Neural Rendering on NVIDIA: `NrConstants.h` and `NrShader.h` from wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass; `NrReuseConstants.h` and `NrReuseShader.h` from janblade/OptiScaler-F5-DLSSNR-Multipass | GPL-3.0, as the rest |
 
 ## 3. Pre-built binaries stored in this repository (27 files)
 
@@ -73,7 +73,7 @@ All 27 were put there by OptiScaler. None is an upscaler DLL.
 
 Open point: the NVIDIA RTX SDKs License says the SDK may not be used in a way that makes it subject to an open source
 licence. Whether building a GPL-3.0 program against headers each user obtains from NVIDIA is within those terms is a
-legal question this repository does not settle. OptiScaler and ILION are in the same position.
+legal question this repository does not settle. OptiScaler is in the same position.
 
 ## 5. The downloadable package
 
@@ -82,6 +82,6 @@ Next to EVOLUTION-593's own DLL and installer it carries, unmodified and signed 
 - The AMD FidelityFX libraries (`amd_fidelityfx_*.dll`), from section 1. Licence: `FidelityFX_v2_LICENSE.md`.
 - The Intel XeSS libraries (`libxess*.dll`, `libxell.dll`), from section 1. Licence: `XeSS_LICENSE.txt`.
 
-The licence texts of everything compiled into the DLL are in `LICENCIAS_DE_TERCEROS.txt`. The package for Radeon also
-carries **DLSSNR-AMD** (mochizuki0323, MIT, <https://gitlab.com/mochizuki0323/DLSSNR-AMD>), unmodified and without any
+The licence texts of everything compiled into the DLL are in `LICENCIAS_DE_TERCEROS.txt`. A package for Radeon can also
+carry **DLSSNR-AMD** (mochizuki0323, MIT, <https://gitlab.com/mochizuki0323/DLSSNR-AMD>), unmodified and without any
 of NVIDIA's data; its licences are in `NR-AMD/Licencias`.

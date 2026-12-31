@@ -101,7 +101,7 @@ void FSR4DriverProviderDx12::AddToVersionList(std::vector<uint64_t>& ids, std::v
         return;
 
     // FFX modules that Opti doesn't own still get the driver upscaler from IAmdExtFfxApi
-    AddDriverToVersionList(ids, names, upscaler.functions.versionId, upscaler.versionName.c_str(), listing, true);
+    AddDriverToVersionList(ids, names, upscaler.functions.versionId, upscaler.versionName.c_str(), listing);
 }
 
 bool FSR4DriverProviderDx12::OwnsContext(ffxContext* context)

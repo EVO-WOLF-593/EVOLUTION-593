@@ -36,4 +36,9 @@ void Start();    // on a background thread; nothing when already working
 Status Get();
 void Tick();     // once a frame from the menu: saves the setting after a successful install
 void Enable();   // turns LoadReShade on and saves it
+
+// Out of the game: DESINSTALAR-RESHADE.exe does it as soon as the game closes, ReShade can't go while it is loaded
+bool CanUninstall(); // that program is next to the mod
+bool Uninstall();    // no longer loaded from now on, and the program left waiting. False when it can't be started
+bool Leaving();      // asked for already
 } // namespace RenReShadeInstall

@@ -83,6 +83,8 @@ class IFGFeature
     bool _allowLowerFrameId = false;
     UINT64 _lastDispatchedFrame = 0;
     UINT64 _presentFrame = 0; // The frame the next present shows, from inputs that know it, 0 = unknown
+    bool _presentFrameExact = false; // EVOLUTION-593: that number is always right, never guess
+    UINT64 _presentNumber = 0;       // EVOLUTION-593: one more with each new frame shown, whatever the game's frames count
     UINT64 _lastFGFrame = 0;
     bool _waitingNewFrameData = false;
     int _framesToInterpolate = -1;
@@ -178,7 +180,7 @@ class IFGFeature
     bool IsInfiniteDepth();
 
     void SetFrameCount(UINT64 frameId);
-    void SetPresentFrame(UINT64 frame);
+    void SetPresentFrame(UINT64 frame, bool exact = false, UINT64 number = 0);
     void SetJitter(float x, float y, int index = -1);
     void SetMVScale(float x, float y, int index = -1);
     void SetCameraValues(float nearValue, float farValue, float vFov, float aspectRatio, float meterFactor = 0.0f,

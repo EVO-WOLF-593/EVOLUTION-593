@@ -85,7 +85,7 @@ inline constexpr bool IsEqualLUID(LUID luid1, LUID luid2)
 class IdentifyGpu
 {
     inline static bool hasD3d12Capabilities = false;
-    inline static std::mutex mutex {};
+    inline static std::timed_mutex mutex {};
     inline static std::vector<GpuInformation> cache {};
     inline static thread_local bool isFetching = false;
     inline static std::atomic<bool> nvidiaHint { false };

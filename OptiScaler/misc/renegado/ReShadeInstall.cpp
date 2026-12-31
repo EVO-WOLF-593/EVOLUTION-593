@@ -273,6 +273,50 @@ void Enable()
     Config::Instance()->SaveReShadeLoad();
 }
 
+static bool leaving = false; // only from the menu
+
+static std::filesystem::path Uninstaller() { return Util::DllPath().parent_path() / L"DESINSTALAR-RESHADE.exe"; }
+
+bool CanUninstall()
+{
+    std::error_code ec;
+    return std::filesystem::exists(Uninstaller(), ec);
+}
+
+bool Leaving() { return leaving; }
+
+bool Uninstall()
+{
+    if (leaving)
+        return true;
+
+    const auto program = Uninstaller();
+    std::wstring line = L"\"" + program.wstring() + L"\" --al-cerrar " + std::to_wstring(GetCurrentProcessId()) + L" \"" +
+                        Util::ExePath().parent_path().wstring() + L"\"";
+    STARTUPINFOW start { sizeof(start) };
+    PROCESS_INFORMATION process {};
+    // Some launchers close everything the game started along with it
+    BOOL ok = CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_BREAKAWAY_FROM_JOB, nullptr,
+                             program.parent_path().c_str(), &start, &process);
+    if (!ok)
+        ok = CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                            program.parent_path().c_str(), &start, &process);
+    if (!ok)
+    {
+        LOG_ERROR("ReShade uninstall: can't start it, {}", GetLastError());
+        return false;
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+
+    savePending = false;
+    Config::Instance()->LoadReShade = false;
+    Config::Instance()->SaveReShadeLoad();
+    leaving = true;
+    LOG_INFO("ReShade will be uninstalled when the game closes");
+    return true;
+}
+
 void Tick()
 {
     if (savePending.exchange(false))

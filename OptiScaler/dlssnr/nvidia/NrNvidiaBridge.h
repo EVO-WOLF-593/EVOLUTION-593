@@ -1,6 +1,6 @@
 #pragma once
 // optiscaler-renegado: connects the NVIDIA Neural Rendering pass (NrNvidia.h) to OptiScaler's Direct3D 12 upscaling.
-// Radeon keeps ILION's own provider (dlssnr/mochi); nothing here runs unless the primary GPU is NVIDIA.
+// Nothing here runs unless the primary GPU is NVIDIA.
 
 #include "NrNvidia.h"
 

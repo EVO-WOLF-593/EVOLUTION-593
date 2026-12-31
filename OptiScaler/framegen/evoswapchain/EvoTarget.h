@@ -110,18 +110,62 @@ class EvoTargetGate
         if (gap > 0.1) // a pause, or the first
             _period = 0, _held = 0;
         else
-            _period = _period > 0 ? _period + 0.05 * (gap - _period) : gap;
+            // Held several in a row it is this what slows it down, not the card: it catches up sooner
+            _period = _period > 0 ? _period + (_row >= 6 ? 0.25 : 0.05) * (gap - _period) : gap;
         _held = waited > 0.0005 ? 8 : _held > 0 ? _held - 1 : 0;
         double go = now;
         if (_held > 0 && _period > 0)
             go = std::max(now, std::min(_last + 0.96 * _period, now + 0.5 * _period));
+        _row = go > now + 0.0002 ? _row + 1 : 0;
         _last = go;
         return go;
     }
 
   private:
     double _last = -1, _period = 0;
-    int _held = 0;
+    int _held = 0, _row = 0;
+};
+
+// The pictures are spread over the time the last real frames took, and the game waits for them to be shown: after a slow stretch
+// (a load, the first frames) each one kept the other slow, for 15 seconds with the card idle. When the game's own work and the
+// card's are both far shorter than that time, it is measured anew
+class EvoPaceCheck
+{
+  public:
+    // In seconds. average: of the last real frames, 0 while there are too few. took: this one. work: the game's, out of its
+    // present. card: from the game's present to its pictures being made
+    bool StartOver(double average, double took, double work, double card, bool vsync)
+    {
+        if (average <= 0)
+            return false;
+        if (_before > 0)
+        {
+            _failed = average < 0.9 * _before ? 0 : _failed + 1;
+            _tried = average;
+            _before = 0;
+        }
+        if (_failed >= 3) // something else holds it, a limit of the driver or of another program. Until it changes
+        {
+            if (std::fabs(average - _tried) < 0.3 * _tried)
+                return false;
+            _failed = 0;
+        }
+        const double able = std::max(work, card);
+        if (vsync || work <= 0 || card <= 0 || std::min(average, took) < 1.4 * able)
+        {
+            _slow = 0;
+            return false;
+        }
+        if (++_slow < 8 + 32 * _failed)
+            return false;
+        _slow = 0;
+        _before = average;
+        return true;
+    }
+
+  private:
+    double _before = 0, _tried = 0;
+    int _slow = 0, _failed = 0;
 };
 
 // The thread that hands the frames over: how long after its moment each one is shown. As little as lets them all be ready

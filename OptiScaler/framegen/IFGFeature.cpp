@@ -1,6 +1,5 @@
 #include "pch.h"
 #include "IFGFeature.h"
-#include <with_dx12/vk_xefg_diagnostics.h>
 #include <Config.h>
 #include <low_latency/input/input_common.h>
 #include <shaders/reproject/Reproject.h>
@@ -13,7 +12,8 @@ UINT64 IFGFeature::StartNewFrame()
 {
     _frameCount++;
 
-    if (_lastDispatchedFrame == 0 || (_frameCount - _lastDispatchedFrame) > 2)
+    // EVOLUTION-593: nothing to correct when each present says its frame
+    if (!_presentFrameExact && (_lastDispatchedFrame == 0 || (_frameCount - _lastDispatchedFrame) > 2))
     {
         LOG_WARN("Frame count jumped too much! _frameCount: {}, _lastDispatchedFrame: {}", _frameCount,
                  _lastDispatchedFrame);
@@ -118,6 +118,10 @@ int IFGFeature::GetDispatchIndex(UINT64& willDispatchFrame)
     if (_frameCount == _lastDispatchedFrame)
         return -1;
 
+    // EVOLUTION-593: a present without a new frame, or whose frame was shown already
+    if (_presentFrameExact && (_presentFrame <= _lastDispatchedFrame || _presentFrame > _frameCount))
+        return -1;
+
     willDispatchFrame = NextDispatchFrame();
 
     _lastDispatchedFrame = willDispatchFrame;
@@ -205,7 +209,12 @@ void IFGFeature::SetFrameCount(UINT64 frameId)
     _frameCount = frameId;
 }
 
-void IFGFeature::SetPresentFrame(UINT64 frame) { _presentFrame = frame; }
+void IFGFeature::SetPresentFrame(UINT64 frame, bool exact, UINT64 number)
+{
+    _presentFrame = frame;
+    _presentFrameExact = exact;
+    _presentNumber = number;
+}
 
 void IFGFeature::SetJitter(float x, float y, int index)
 {
@@ -359,9 +368,6 @@ UINT IFGFeature::GetInterpolatedFrameCount() const
     if (_generationOff)
         return 0;
 
-    // ILION: the Vulkan bridge must not report the old synthetic 2x before SDK confirmation
-    if (VulkanXeFGDiagnostics::FixActive())
-        return VulkanXeFGDiagnostics::ReportedGeneratedFrames();
     return _framesToInterpolate < 0 ? 1 : _framesToInterpolate;
 }
 

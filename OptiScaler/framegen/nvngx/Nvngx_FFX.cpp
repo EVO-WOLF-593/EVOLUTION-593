@@ -7,7 +7,6 @@
 #include "proxies/Nvngx_Proxy.h"
 #include "proxies/Ntdll_Proxy.h"
 #include <proxies/FfxApi_Proxy.h>
-#include <framegen/ffx/FfxGlobalDebug.h>
 #include <numbers>
 #include <misc/IdentifyGpu.h>
 #include <hooks/Vulkan_Hooks.h>
@@ -681,6 +680,8 @@ NVSDK_NGX_Result Nvngx_FFX::Evaluate(const Nvngx_FFX_Api& api, ffxApiHeader* bac
     configureDesc.allowAsyncWorkloads = Config::Instance()->FGAsync.value_or_default();
     configureDesc.flags = FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY;
 
+    if (Config::Instance()->FGDebugView.value_or_default())
+        configureDesc.flags |= FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_VIEW;
 
     configureDesc.frameID = InOurHandle->lastFrameId;
 
@@ -708,28 +709,11 @@ NVSDK_NGX_Result Nvngx_FFX::Evaluate(const Nvngx_FFX_Api& api, ffxApiHeader* bac
         return NVSDK_NGX_Result_Fail;
     }
 
-    // ILION (SDK 2.4): ffxConfigureDescGlobalDebug1 is deprecated, GlobalDebug takes the effect. A dll older than
-    // GlobalDebug that refuses it gets GlobalDebug1, once found out
-    static bool debug1Only = false;
-    ffxReturnCode_t loggingRetCode = FFX_API_RETURN_ERROR;
-    if (!debug1Only)
-    {
-        ffxConfigureDescGlobalDebug fgLogging = {};
-        fgLogging.header.type = FFX_API_CONFIGURE_DESC_TYPE_GLOBALDEBUG;
-        fgLogging.effectId = FFX_API_EFFECT_ID_FRAMEGENERATION;
-        fgLogging.fpMessage = &fgLogCallback;
-        fgLogging.debugLevel = FFX_API_CONFIGURE_GLOBALDEBUG_LEVEL_VERBOSE;
-        loggingRetCode = api.Configure(&InOurHandle->fgContext->ctx, &fgLogging.header);
-        debug1Only = loggingRetCode != FFX_API_RETURN_OK;
-    }
-    if (debug1Only)
-    {
-        ffxConfigureDescGlobalDebug1 fgLogging = {};
-        fgLogging.header.type = FFX_API_CONFIGURE_DESC_TYPE_GLOBALDEBUG1;
-        fgLogging.fpMessage = &fgLogCallback;
-        fgLogging.debugLevel = FFX_API_CONFIGURE_GLOBALDEBUG_LEVEL_VERBOSE;
-        loggingRetCode = api.Configure(&InOurHandle->fgContext->ctx, &fgLogging.header);
-    }
+    ffxConfigureDescGlobalDebug1 fgLogging = {};
+    fgLogging.header.type = FFX_API_CONFIGURE_DESC_TYPE_GLOBALDEBUG1;
+    fgLogging.fpMessage = &fgLogCallback;
+    fgLogging.debugLevel = FFX_API_CONFIGURE_GLOBALDEBUG_LEVEL_VERBOSE;
+    ffxReturnCode_t loggingRetCode = api.Configure(&InOurHandle->fgContext->ctx, &fgLogging.header);
 
     ffxDispatchDescFrameGenerationPrepareCameraInfo dfgCameraData {};
     dfgCameraData.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_CAMERAINFO;

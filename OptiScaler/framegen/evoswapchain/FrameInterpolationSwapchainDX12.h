@@ -99,6 +99,8 @@ struct TFrameInterpolationPacingData
     double                          evoPeriod;
     double                          evoDelay;
     bool                            evoFull;
+    double                          evoWork;      // the game's time out of its present, in seconds
+    double                          evoSubmitted; // when it was presented
 
     FrameInfo frames[FrameType::Count];
 
@@ -312,6 +314,7 @@ protected:
     EvoTargetClock      evoClock; // for a target of frames
     EvoTargetGate       evoGate;
     EvoTargetPlan       evoPlan;
+    double              evoLeft = 0, evoWork = 0; // when the game left its last present (ms), and what it took to come back
     bool                evoFilling = false;
     UINT64              evoBatchStart = 0; // the frames sent before those of the last real one
     UINT64              backBufferFreeAt = 0; // when the last one is, in frames shown

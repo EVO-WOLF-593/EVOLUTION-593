@@ -1,7 +1,6 @@
 #include "pch.h"
 #include "menu_overlay_base.h"
 #include "menu_overlay_dx.h"
-#include <dlssnr/mochi/MochiProvider.h> // ILION 1.5.2
 
 #include <Util.h>
 #include <Logger.h>
@@ -13,7 +12,8 @@
 #include <imgui/imgui_impl_win32.h>
 
 #include "menu_common.h"
-#include <misc/IlionCapture.h>
+#include <shaders/menu_blur/MenuBlur_Dx11.h>
+#include <shaders/menu_blur/MenuBlur_Dx12.h>
 
 // menu
 // Sized for the largest swapchain DXGI allows, the menu can draw on chains created by other layers
@@ -27,6 +27,7 @@ static ID3D11Device* g_pd3dDevice = nullptr;
 static ID3D11Device* g_pd3dBackendDevice = nullptr;
 static ID3D11DeviceContext* g_pd3dDeviceContext = nullptr;
 static ID3D11RenderTargetView* g_pd3dRenderTarget = nullptr;
+static std::unique_ptr<MenuBlur_Dx11> g_menuBlurDx11;
 
 // for dx12
 static ID3D12Device* g_pd3dDeviceParam = nullptr;
@@ -38,6 +39,7 @@ static ID3D12GraphicsCommandList* g_pd3dCommandList = nullptr;
 static ID3D12CommandAllocator* g_commandAllocators[NUM_BACK_BUFFERS] = {};
 static ID3D12Resource* g_mainRenderTargetResource[NUM_BACK_BUFFERS] = {};
 static D3D12_CPU_DESCRIPTOR_HANDLE g_mainRenderTargetDescriptor[NUM_BACK_BUFFERS] = {};
+static std::unique_ptr<MenuBlur_Dx12> g_menuBlur;
 
 // Tracks GPU completion of menu command lists so an allocator is never reset while still executing
 static ID3D12Fence* g_menuFence = nullptr;
@@ -178,6 +180,8 @@ static void CleanupRenderTargetDx12(bool clearQueue)
     if (clearQueue)
     {
         // Uses a descriptor from the ImGui heap, needs to go before it
+        MenuCommon::SetBackgroundBlur(ImTextureID_Invalid);
+        g_menuBlur.reset();
 
         if (MenuOverlayBase::IsInited() && g_pd3dDeviceParam != nullptr && g_pd3dSrvDescHeap != nullptr &&
             IsRendererBackend("imgui_impl_dx12"))
@@ -251,6 +255,8 @@ static void CleanupRenderTargetDx11(bool shutDown)
 
     SAFE_RELEASE(g_pd3dRenderTarget);
 
+    MenuCommon::SetBackgroundBlur(ImTextureID_Invalid);
+    g_menuBlurDx11.reset();
 
     if (g_pd3dDevice != nullptr)
         g_pd3dDevice = nullptr;
@@ -348,9 +354,27 @@ static void RenderImGui_DX11(IDXGISwapChain* pSwapChain)
             ID3D11Texture2D* backBuffer = nullptr;
             pSwapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer));
 
+            // Blur textures are only created once the menu is opened, menu decides if they are used
+            bool blurReady = false;
+            if (backBuffer != nullptr && (g_menuBlurDx11 || MenuOverlayBase::IsVisible()))
+            {
+                if (!g_menuBlurDx11)
+                    g_menuBlurDx11 = std::make_unique<MenuBlur_Dx11>("MenuBlur", g_pd3dDevice);
+
+                blurReady = g_menuBlurDx11->Prepare(backBuffer);
+            }
+
+            if (blurReady)
+                MenuCommon::SetBackgroundBlur(g_menuBlurDx11->TextureId(), g_menuBlurDx11->UVScale());
+            else
+                MenuCommon::SetBackgroundBlur(ImTextureID_Invalid);
+
             if (MenuOverlayBase::RenderMenu())
             {
                 ImGui::Render();
+
+                if (blurReady && MenuCommon::BackgroundBlurUsed())
+                    g_menuBlurDx11->Dispatch(g_pd3dDeviceContext, backBuffer);
 
                 ID3D11RenderTargetView* gameRtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
                 ID3D11DepthStencilView* gameDsv = nullptr;
@@ -585,13 +609,26 @@ static void RenderImGui_DX12(IDXGISwapChain* pSwapChainPlain)
 
             ImGui_ImplDX12_NewFrame();
 
-            // Finishes a capture whose copy the GPU has completed, never waits
-            IlionCapture::Poll();
+            // Blur textures are only created once the menu is opened, menu decides if they are used
+            bool blurReady = false;
+            if (g_menuBlur || MenuOverlayBase::IsVisible())
+            {
+                if (!g_menuBlur)
+                    g_menuBlur = std::make_unique<MenuBlur_Dx12>("MenuBlur", device, &g_pd3dSrvDescHeapAlloc);
+
+                blurReady = g_menuBlur->Prepare(g_mainRenderTargetResource[backBufferIdx]);
+            }
+
+            if (blurReady)
+                MenuCommon::SetBackgroundBlur(g_menuBlur->TextureId(), g_menuBlur->UVScale());
+            else
+                MenuCommon::SetBackgroundBlur(ImTextureID_Invalid);
 
             if (MenuOverlayBase::RenderMenu())
             {
                 ImGui::Render();
 
+                const bool blurMenu = blurReady && MenuCommon::BackgroundBlurUsed();
                 ID3D12CommandAllocator* commandAllocator = g_commandAllocators[g_menuSlot];
 
                 // Previous command list recorded with this allocator might still be executing
@@ -636,10 +673,17 @@ static void RenderImGui_DX12(IDXGISwapChain* pSwapChainPlain)
                     return;
                 }
 
-                // Copy of the game's image for a capture that was asked for, before anything of the menu is
-                // drawn on the back buffer. It is in the PRESENT state here and is left in it.
-                if (IlionCapture::Wanted())
-                    IlionCapture::RecordCopy(device, g_pd3dCommandList, g_mainRenderTargetResource[backBufferIdx]);
+                if (blurMenu)
+                {
+                    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+                    g_pd3dCommandList->ResourceBarrier(1, &barrier);
+
+                    // The blur's descriptor slot follows the allocator, it is fenced the same way
+                    g_menuBlur->Dispatch(g_pd3dCommandList, g_mainRenderTargetResource[backBufferIdx], g_menuSlot);
+
+                    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+                    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                }
 
                 g_pd3dCommandList->ResourceBarrier(1, &barrier);
                 g_pd3dCommandList->OMSetRenderTargets(1, &g_mainRenderTargetDescriptor[backBufferIdx], FALSE, NULL);
@@ -675,8 +719,6 @@ static void RenderImGui_DX12(IDXGISwapChain* pSwapChainPlain)
 
                 // The submitted list still uses this allocator, never reset it on the next draw
                 g_menuSlot = (g_menuSlot + 1) % NUM_BACK_BUFFERS;
-
-                IlionCapture::Submitted((ID3D12CommandQueue*) currentSCCommandQueue);
             }
         }
         else
@@ -715,7 +757,6 @@ void MenuOverlayDx::CleanupRenderTarget(bool clearQueue, HWND hWnd)
 void MenuOverlayDx::Present(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT Flags,
                             const DXGI_PRESENT_PARAMETERS* pPresentParameters, IUnknown* pDevice, HWND hWnd, bool isUWP)
 {
-    DlssNr::Mochi::NotePresent(); // ILION 1.5.2: a counter only
     if (!Config::Instance()->OverlayMenu.value_or_default())
     {
         MenuOverlayBase::Present();

@@ -8,7 +8,6 @@
 #include <proxies/D3d12_Proxy.h>
 #include "nvapi/NvApiTypes.h"
 #include <hooks/Amdxc64_Hooks.h>
-#include <proxies/NVNGX_Proxy.h>
 
 using Microsoft::WRL::ComPtr;
 
@@ -40,13 +39,7 @@ std::vector<GpuInformation> IdentifyGpu::checkGpuInfo()
     if (result != S_OK || factory == nullptr)
     {
         // Will land here if getPrimaryGpu/getAllGpus are called from within DLL_PROCESS_ATTACH
-        // ILION 1.5: early FSR 4 support checks land here while the game is still loading this dll; said once,
-        // nothing is cached and the next call after start-up gets the real GPU
-        static std::atomic_bool reported = false;
-        if (!reported.exchange(true))
-            LOG_WARN("Can't create a DXGI factory yet (dll still loading), GPU info is read again later");
-        else
-            LOG_DEBUG("Failed to create DXGI Factory, GPU info will be inaccurate!");
+        LOG_ERROR("Failed to create DXGI Factory, GPU info will be inaccurate!");
         return localCachedInfo;
     }
 
@@ -187,25 +180,6 @@ std::vector<GpuInformation> IdentifyGpu::checkGpuInfo()
 
     for (auto& gpuInfo : localCachedInfo)
     {
-        if (State::Instance().dlssExternalBackend && !gpuInfo.softwareAdapter)
-        {
-            // Query the configured D3D12 backend outside DLL_PROCESS_ATTACH.
-            // Preserve vendor/device/architecture data obtained from DXGI.
-            auto requirements = NVNGXProxy::D3D12_GetFeatureRequirements();
-            ComPtr<IDXGIAdapter1> physicalAdapter;
-            if (requirements && SUCCEEDED(factory->EnumAdapterByLuid(gpuInfo.luid, IID_PPV_ARGS(&physicalAdapter))))
-            {
-                NVSDK_NGX_FeatureDiscoveryInfo discovery {};
-                discovery.SDKVersion = NVSDK_NGX_Version_API;
-                discovery.FeatureID = NVSDK_NGX_Feature_SuperSampling;
-                NVSDK_NGX_FeatureRequirement supported {};
-                const auto result = requirements(physicalAdapter.Get(), &discovery, &supported);
-                gpuInfo.dlssCapable = result == NVSDK_NGX_Result_Success &&
-                    supported.FeatureSupported == NVSDK_NGX_FeatureSupportResult_Supported;
-                LOG_INFO("External D3D12 DLSS backend: {} support={} result={:X}",
-                         gpuInfo.name, gpuInfo.dlssCapable, (unsigned) result);
-            }
-        }
         if (gpuInfo.vendorId == VendorId::Nvidia)
         {
             queryNvapi(gpuInfo);
@@ -378,7 +352,14 @@ std::vector<GpuInformation> IdentifyGpu::getAllGpus()
     if (isFetching)
         return {};
 
-    std::scoped_lock lock(mutex);
+    // EVOLUTION-593: ReShade holds a lock of its own while a device is created, and the thread that is detecting may be
+    // waiting for that one to create its factory. Better not to know the card for once than a game that never opens
+    std::unique_lock lock(mutex, std::chrono::seconds(5));
+    if (!lock)
+    {
+        LOG_ERROR("GPU detection is taking too long on another thread, going on without it");
+        return {};
+    }
 
     if (!cache.empty() && cache.front().deviceId != VendorId::Invalid)
     {
@@ -424,8 +405,9 @@ void IdentifyGpu::updateD3d12Capabilities(D3d12Proxy::PFN_D3D12CreateDevice o_D3
     if (hasD3d12Capabilities)
         return;
 
-    // Making sure the cache is filled
-    getAllGpus();
+    // Making sure the cache is filled, the next device tries again when it isn't
+    if (getAllGpus().empty())
+        return;
 
     auto d3d12Module = KernelBaseProxy::GetModuleHandleW_()(L"d3d12.dll");
     if (!d3d12Module)

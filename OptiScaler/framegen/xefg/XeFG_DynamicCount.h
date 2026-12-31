@@ -3,10 +3,6 @@
 #include <algorithm>
 #include <cmath>
 
-// ILION R3 modifies the upstream policy: 92-100% band, continuous 500 ms up hold, 1.5 s ordinary gaps,
-// 95% lower-count evidence and cost-aware up validation with 30-60 s failed-up backoff.
-// The detailed comments below describe the inherited learner; R3 overrides are marked at their decision sites.
-
 // Dynamic MFG for the XeFG output: picks the interpolated frame count every real frame so the presented frame rate
 // follows a target, up to the count set in the Frame Gen slider. The target is not a limit; only the FPS limit or
 // V-Sync caps the presented rate ("Use target as cap" uses XeFG_DynamicCap instead).
@@ -105,20 +101,13 @@ class XeFG_DynamicCount
         const int count = std::clamp(s.currentCount, minCount, maxCount);
 
         // No target, or a hitch / load screen frame: keep the count and the averages.
-        if (!std::isfinite(s.nowMs) || !std::isfinite(s.frameMs) || !std::isfinite(s.waitMs) ||
-            !std::isfinite(s.targetFps) || s.targetFps <= 0.0 || s.frameMs <= 0.0 || s.frameMs > 250.0)
-        {
-            _lowSinceMs = -1.0;
-            _upHold = Hold {};
+        if (s.targetFps <= 0.0 || s.frameMs <= 0.0 || s.frameMs > 250.0)
             return count;
-        }
 
         // An isolated hitch (shader compile, streaming) is no load change either, a third in a row is
         if (_frameMs > 0.0 && s.frameMs > _frameMs * kHitchFactor && _hitchRun < kMaxHitchRun)
         {
             ++_hitchRun;
-            _lowSinceMs = -1.0;
-            _upHold = Hold {};
             return count;
         }
         _hitchRun = 0;
@@ -215,19 +204,6 @@ class XeFG_DynamicCount
             const bool enough = _checkCount >= kCheckMinFrames && sinceChange >= kCheckMinMs;
             const bool end = enough && nowMs >= _checkUntilMs;
             const double mean = enough ? 1000.0 * (count + 1) * _checkCount / _checkSumMs : 0.0;
-
-            // R3: an extra generated frame must earn its cost even with a cap hiding headroom.
-            // Excludes the three in-flight frames. This is observed cadence, not GPU-only raster timing.
-            if (_check == Check::Up && enough && end && count > minCount &&
-                mean < _checkBefore * (1.0 + kWorth / count))
-            {
-                if (_checkFree)
-                    LearnFree(count, Capped(mean, 1.0 - _checkWorkSumMs / _checkSumMs, s));
-                else
-                    Learn(count, mean);
-                BlockUp(nowMs);
-                return Change(count - 1, nowMs, Reason::Capped, Check::None, presented);
-            }
 
             if (_checkFree)
             {
@@ -474,13 +450,13 @@ class XeFG_DynamicCount
 
     static constexpr double kAlpha = 0.1;
     static constexpr double kHysteresis = 0.8; // counts
-    static constexpr double kReached = 0.92;   // the target itself counts as reached from here
-    static constexpr double kHoldUpMs = 500.0;
+    static constexpr double kReached = 0.97;   // the target itself counts as reached from here
+    static constexpr double kHoldUpMs = 300.0;
     static constexpr double kHoldDownMs = 1000.0;
     static constexpr double kLighter = 1.08;      // presented rate above a failure's that counts as a lighter game
     static constexpr double kUpHoldsMs = 20000.0; // no step back down at the same load after an up step that helped
     static constexpr double kGraceMs = 300.0;
-    static constexpr double kMinUpGapMs = 1500.0;
+    static constexpr double kMinUpGapMs = 500.0;
     static constexpr double kMinDownGapMs = 1500.0; // the check of the last change
     static constexpr int kCheckSkipFrames = 3;      // frames in flight after a change, limited for the old count
     static constexpr int kCheckMinFrames = 6;
@@ -521,8 +497,6 @@ class XeFG_DynamicCount
     static double Miss(double fps, double targetFps, int rounding)
     {
         const double r = fps / targetFps;
-        if (r >= kReached && r <= 1.0)
-            return 0.0; // All roundings accept the stability band.
 
         if (rounding == (int) Rounding::Up)
             return r >= kReached ? r - kReached : 1.0 + kReached - r;
@@ -570,12 +544,9 @@ class XeFG_DynamicCount
         // Up when nearer and its frame earns 30% of the rate a free one adds (each generated frame costs GPU time),
         // unless an up step just didn't and the rate hasn't dropped since
         const bool upBlocked = nowMs < _upBlockedUntilMs && presented >= _upBlockedFps * 0.9;
-        const bool up = presented < s.targetFps * kReached &&
-                        higher >= presented * (1.0 + kWorth / (count + 1)) && !upBlocked &&
+        const bool up = higher >= presented * (1.0 + kWorth / (count + 1)) && !upBlocked &&
                         Miss(Expected(higher, rounding), s.targetFps, rounding) + kNearMargin < miss;
 
-        if (!up)
-            _upHold = Hold {}; // Continuous deficit, not accumulated brief dips.
         if (Held(_upHold, up, nowMs) >= kHoldUpMs && sinceChange >= kMinUpGapMs)
         {
             // So soon after a step down, that step down didn't hold after all.
@@ -591,11 +562,10 @@ class XeFG_DynamicCount
         const bool knownBad = nowMs < step.blockedUntilMs && presented <= step.failFps * kLighter;
         const bool keeps = unreached && lower >= presented * (1.0 - kWorth / (count + 1));
         const bool canDown = lower > 0.0 && sinceChange >= kMinDownGapMs && !knownBad;
-        const bool bandDown = lower >= s.targetFps * 0.95 && lower <= presented * 1.02;
         _shownBackoffMs = step.backoffMs;
 
         if (Held(_downHold,
-                 canDown && (bandDown || keeps || Miss(Expected(lower, rounding), s.targetFps, rounding) + kNearMargin < miss),
+                 canDown && (keeps || Miss(Expected(lower, rounding), s.targetFps, rounding) + kNearMargin < miss),
                  nowMs) >= kHoldDownMs)
         {
             _checkExpected = lower;
@@ -619,9 +589,7 @@ class XeFG_DynamicCount
     // An up step that didn't earn its frame: no up step for the back-off while the rate doesn't drop
     void BlockUp(double nowMs)
     {
-        // R3: a rejected, costly SDK up-transition is not a normal shortage. Retrying it every 6 s
-        // recreates the same frame-time spike. Probe again at most after 30..60 s at the same load.
-        _upBackoffMs = std::min(std::max(_upBackoffMs * 2.0, 30000.0), kMaxBackoffMs);
+        _upBackoffMs = std::min(_upBackoffMs * 2.0, kMaxBackoffMs);
         _upBlockedUntilMs = nowMs + _upBackoffMs;
         _upBlockedFps = _checkBefore;
     }
@@ -643,11 +611,11 @@ class XeFG_DynamicCount
             held = Step {};
     }
 
-    // R3 up boundary: 92% of the goal, independent of count/rounding near the stability band.
-    double HoldShare(int /*n*/) const { return kReached; } // R3: 92-100% stability band.
+    // Lowest presented rate, as a share of the target, the band of count n holds: (n + 1) / (n + 1.8 + o)
+    double HoldShare(int n) const { return (n + 1.0) / (n + 1.0 + kHysteresis + _offset); }
 
-    // R3 down evidence: the predicted lower count reaches 95%, leaving 3% hysteresis above the up boundary.
-    double DownShare(int /*n*/) const { return 0.95; } // Separate down threshold: 3% headroom.
+    // Presented rate one step less (n times the real rate) is expected to reach for a step down: n / (n + 0.2 + o)
+    double DownShare(int n) const { return n / (n + 1.0 - kHysteresis + _offset); }
 
     static double Held(Hold& hold, bool condition, double nowMs)
     {

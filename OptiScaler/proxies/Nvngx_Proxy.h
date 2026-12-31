@@ -824,10 +824,7 @@ class NVNGXProxy
         {
             LOG_INFO("Getting nvngx method addresses");
 
-            // The external bridge reports physical adapter support itself.
-            // Do not overwrite its unsupported result with NVIDIA spoofing.
-            if (!State::Instance().dlssExternalBackend)
-                HookNgxApi(_module.dll);
+            HookNgxApi(_module.dll);
 
             _module.LoadExports();
         }

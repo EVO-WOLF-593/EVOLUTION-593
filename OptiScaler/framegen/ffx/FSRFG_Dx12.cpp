@@ -17,7 +17,6 @@
 
 #include <magic_enum.hpp>
 #include <DirectXMath.h>
-#include "FfxGlobalDebug.h"
 #include <framegen/evoswapchain/EvoContestar.h>
 #include <framegen/evoswapchain/EvoSwapchain.h>
 
@@ -42,49 +41,6 @@ struct ffxCreateContextDescFrameGenerationSwapChainVersionDX12
     uint32_t version;                  ///< The API version the application was built against. This must be set to
                                        ///< FFX_FRAMEGENERATION_SWAPCHAIN_DX12_VERSION.
 };
-
-// ILION (AMD FSR SDK 2.4): the swapchain API 4.0.0, same structures as 3.1.x. With a 2.4 framegeneration dll the API
-// picks Frame Generation (Swapchain) 4.0.0 on RX 9000 (driver-assisted frame pacing with Adrenalin 26.10.1 or later,
-// exclusive / borderless fullscreen, VRR, no V-Sync; frame types for PresentMon on DX12) and 3.1.7 elsewhere
-#define ILION_FFX_FRAMEGENERATION_SWAPCHAIN_DX12_VERSION_4_0_0 FFX_FRAMEGENERATION_SWAPCHAIN_DX12_MAKE_VERSION(4, 0, 0)
-
-// Creates the FSR FG swapchain context declaring API 4.0.0; a framegeneration dll older than SDK 2.4 that refuses it
-// gets the swapchain created again declaring 3.1.6, as ILION always did. The version chained is logged
-static ffxReturnCode_t CreateFgSwapchainContext(ffxContext* context, ffxCreateContextDescHeader* createHeader)
-{
-    ffxCreateContextDescFrameGenerationSwapChainVersionDX12 versionDesc {};
-    versionDesc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_VERSION_DX12;
-    versionDesc.version = ILION_FFX_FRAMEGENERATION_SWAPCHAIN_DX12_VERSION_4_0_0;
-    createHeader->pNext = &versionDesc.header;
-
-    auto result = FfxApiProxy::D3D12_CreateContext(context, createHeader, nullptr);
-    bool fallback = false;
-
-    if (result != FFX_API_RETURN_OK)
-    {
-        LOG_WARN("FSR FG swapchain with API 4.0.0: {} ({}), trying 3.1.6", result,
-                 FfxApiProxy::ReturnCodeToString(result));
-        versionDesc.version = FFX_FRAMEGENERATION_SWAPCHAIN_DX12_VERSION;
-        result = FfxApiProxy::D3D12_CreateContext(context, createHeader, nullptr);
-        fallback = true;
-    }
-
-    // Asked for, made, and what the dll says it made: the swapchain version the SDK picked for this GPU and driver.
-    // It tells nothing of the driver's frame pacing, which the SDK switches on and off by itself (RX 9000, Adrenalin
-    // 26.10.1 or later, fullscreen, VRR, no V-Sync): the log never claims it
-    uint64_t providerId = 0;
-    const char* providerName = nullptr;
-    std::string provider = "not reported";
-    if (result == FFX_API_RETURN_OK && FfxApiProxy::FgContextProviderVersion(context, &providerId, &providerName))
-        provider = providerName;
-
-    LOG_INFO("FSR FG swapchain: API {} asked{}, result {} ({}), provider {} (id {:X}); driver frame pacing not reported "
-             "by the SDK",
-             fallback ? "3.1.6" : "4.0.0", fallback ? " after 4.0.0 was refused" : "", result,
-             FfxApiProxy::ReturnCodeToString(result), provider, providerId);
-
-    return result;
-}
 
 static D3D12_RESOURCE_STATES GetD3D12State(FfxApiResourceState state)
 {
@@ -604,6 +560,7 @@ bool FSRFG_Dx12::Dispatch()
         return FFX_API_RETURN_ERROR;
     };
 
+    fgConfig.onlyPresentGenerated = state.fgOnlyGenerated;
     fgConfig.onlyPresentGenerated = false;
     fgConfig.frameID = willDispatchFrame;
     fgConfig.swapChain = _swapChain;
@@ -611,28 +568,11 @@ bool FSRFG_Dx12::Dispatch()
     ffxReturnCode_t retCode = FfxApiProxy::D3D12_Configure(&_fgContext, &fgConfig.header);
     LOG_DEBUG("D3D12_Configure result: {0:X}, frame: {1}, fIndex: {2}", retCode, willDispatchFrame, fIndex);
 
-    // ILION (SDK 2.4): ffxConfigureDescGlobalDebug1 is deprecated, GlobalDebug takes the effect. A dll older than
-    // GlobalDebug that refuses it gets GlobalDebug1, once found out
-    static bool debug1Only = false;
-    ffxReturnCode_t loggingRetCode = FFX_API_RETURN_ERROR;
-    if (!debug1Only)
-    {
-        ffxConfigureDescGlobalDebug fgLogging = {};
-        fgLogging.header.type = FFX_API_CONFIGURE_DESC_TYPE_GLOBALDEBUG;
-        fgLogging.effectId = FFX_API_EFFECT_ID_FRAMEGENERATION;
-        fgLogging.fpMessage = &fgLogCallback;
-        fgLogging.debugLevel = FFX_API_CONFIGURE_GLOBALDEBUG_LEVEL_VERBOSE;
-        loggingRetCode = FfxApiProxy::D3D12_Configure(&_fgContext, &fgLogging.header);
-        debug1Only = loggingRetCode != FFX_API_RETURN_OK;
-    }
-    if (debug1Only)
-    {
-        ffxConfigureDescGlobalDebug1 fgLogging = {};
-        fgLogging.header.type = FFX_API_CONFIGURE_DESC_TYPE_GLOBALDEBUG1;
-        fgLogging.fpMessage = &fgLogCallback;
-        fgLogging.debugLevel = FFX_API_CONFIGURE_GLOBALDEBUG_LEVEL_VERBOSE;
-        loggingRetCode = FfxApiProxy::D3D12_Configure(&_fgContext, &fgLogging.header);
-    }
+    ffxConfigureDescGlobalDebug1 fgLogging = {};
+    fgLogging.header.type = FFX_API_CONFIGURE_DESC_TYPE_GLOBALDEBUG1;
+    fgLogging.fpMessage = &fgLogCallback;
+    fgLogging.debugLevel = FFX_API_CONFIGURE_GLOBALDEBUG_LEVEL_VERBOSE;
+    ffxReturnCode_t loggingRetCode = FfxApiProxy::D3D12_Configure(&_fgContext, &fgLogging.header);
 
     bool dispatchResult = false;
     if (retCode == FFX_API_RETURN_OK && _isActive)
@@ -1233,7 +1173,8 @@ bool FSRFG_Dx12::DispatchEvo(ffxDispatchDescFrameGeneration* params, int fIndex)
     frame.mvScaleX = _mvScaleX[fIndex];
     frame.mvScaleY = _mvScaleY[fIndex];
     frame.reset = params->reset;
-    frame.frameId = params->frameID;
+    // Games that use the upscaler more than once in a frame skip numbers, and a gap makes the generator start again
+    frame.frameId = _presentFrameExact ? _presentNumber : params->frameID;
 
     // Which part of the motion texture holds the vectors: render size, or display size for display-resolution vectors
     const auto mvDesc = velocity->GetResource()->GetDesc();
@@ -1242,6 +1183,14 @@ bool FSRFG_Dx12::DispatchEvo(ffxDispatchDescFrameGeneration* params, int fIndex)
         const bool displaySized = mvDesc.Width > feature->RenderWidth() * 1.1;
         frame.mvAreaWidth = (float) (displaySized ? feature->TargetWidth() : feature->RenderWidth());
         frame.mvAreaHeight = (float) (displaySized ? feature->TargetHeight() : feature->RenderHeight());
+    }
+
+    // The bridge says it with each image: its textures can be larger than what is in them, and the upscaler may be a frame ahead
+    const bool bridged = State::Instance().swapchainInteropApi == SwapchainInteropApi::VulkanwDx12;
+    if (bridged && velocity->width > 0 && velocity->height > 0)
+    {
+        frame.mvAreaWidth = (float) velocity->width;
+        frame.mvAreaHeight = (float) velocity->height;
     }
 
     // The depth of this frame, for the edges: the vector of the nearest surface
@@ -1256,9 +1205,17 @@ bool FSRFG_Dx12::DispatchEvo(ffxDispatchDescFrameGeneration* params, int fIndex)
             frame.depthAreaWidth = (float) feature->RenderWidth();
             frame.depthAreaHeight = (float) feature->RenderHeight();
         }
+        if (bridged && depth->width > 0 && depth->height > 0)
+        {
+            frame.depthAreaWidth = (float) depth->width;
+            frame.depthAreaHeight = (float) depth->height;
+        }
     }
     frame.guessed = State::Instance().activeFgInput == FGInput::Plugin; // the game gives none: another program worked it out
     frame.carry = Config::Instance()->FGEvoCarry.value_or_default();
+    frame.farOff = !Config::Instance()->FGEvoGuard.value_or_default();
+    static const bool networkTest = _wgetenv(L"EVO_RED") != nullptr; // a test asks for generator B by itself
+    frame.network = networkTest || Config::Instance()->FGEvoNetwork.value_or_default();
     frame.debugView = 0;
 
     // The HUD-less image of this frame when the game gives one: moved without the HUD, the HUD put back in place
@@ -1343,9 +1300,8 @@ void FSRFG_Dx12::DestroyFGContext()
 
     if (_fgContext != nullptr)
     {
-        // EVOLUTION-593: it's freed at once, the graphics card may still be working with it. Only in Vulkan: there everything
-        // the queue waits for is already submitted
-        if (!State::Instance().isShuttingDown && State::Instance().swapchainInteropApi == SwapchainInteropApi::VkwDx12)
+        // The graphics card may still be using it
+        if (!State::Instance().isShuttingDown && State::Instance().swapchainInteropApi == SwapchainInteropApi::VulkanwDx12)
             WaitForFenceValue(_scFence, _scFenceEvent, SignalSCFence());
 
         auto result = FfxApiProxy::D3D12_DestroyContext(&_fgContext, nullptr);
@@ -1379,9 +1335,11 @@ bool FSRFG_Dx12::Shutdown()
 // x3 and up need our swapchain. Not when the game itself drives FSR FG: it would talk to AMD's swapchain context
 static bool WantsEvoSwapchain()
 {
+    // Vulkan: always, a single way to present
+    if (State::Instance().swapchainInteropApi == SwapchainInteropApi::VulkanwDx12)
+        return true;
+
     const auto input = State::Instance().activeFgInput;
-    if (State::Instance().swapchainInteropApi == SwapchainInteropApi::VkwDx12)
-        return true; // Vulkan: always, a single way to present
     return (Config::Instance()->FGEvoMultiplier.value_or_default() > 2 || Config::Instance()->FGEvoTarget.value_or_default() > 0) && input != FGInput::FSRFG && input != FGInput::FSRFG30;
 }
 
@@ -1424,32 +1382,30 @@ bool FSRFG_Dx12::CreateSwapchainInternal(IDXGIFactory* factory, ID3D12CommandQue
     createSwapChainDesc.desc = desc;
     createSwapChainDesc.swapchain = (IDXGISwapChain4**) swapChain;
 
-    // A custom FG makes its own swapchain (OptiScaler); ours declares API 4.0.0 with the 3.1.6 fallback (ILION)
     ffxCreateContextDescFrameGenerationSwapChainVersionDX12 versionDesc {};
-    ffxReturnCode_t result;
-    if (_custom != nullptr)
+    versionDesc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_VERSION_DX12;
+    versionDesc.version = FFX_FRAMEGENERATION_SWAPCHAIN_DX12_VERSION;
+
+    createSwapChainDesc.header.pNext = &versionDesc.header;
+
+    ffxReturnCode_t evoResult = FFX_API_RETURN_ERROR;
+    // EVOLUTION-593's own swapchain (x3, x4 and filling up to a number); if it can't be made, the usual one
+    if (_custom == nullptr && WantsEvoSwapchain())
     {
-        versionDesc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_VERSION_DX12;
-        versionDesc.version = FFX_FRAMEGENERATION_SWAPCHAIN_DX12_VERSION;
-        createSwapChainDesc.header.pNext = &versionDesc.header;
-        result = FfxApiProxy::D3D12_CreateContext(&_custom->module, &_swapChainContext, &createSwapChainDesc.header,
-                                                  nullptr);
+        IDXGISwapChain4* made = nullptr;
+        const HRESULT created = EvoSwapchain::Create(realFactory, realQueue, desc, EvoCapacity(), &made);
+        evoResult = CreateEvoSwapchain(created, made, (IUnknown**) swapChain);
     }
-    else
-    {
-        result = FFX_API_RETURN_ERROR;
-        if (WantsEvoSwapchain())
-        {
-            IDXGISwapChain4* made = nullptr;
-            const HRESULT created = EvoSwapchain::Create(realFactory, realQueue, desc, EvoCapacity(), &made);
-            result = CreateEvoSwapchain(created, made, (IUnknown**) swapChain);
-        }
-        if (result != FFX_API_RETURN_OK)
-        {
-            EvoSwapchain::MultiplierReady = 2;
-            result = CreateFgSwapchainContext(&_swapChainContext, &createSwapChainDesc.header);
-        }
-    }
+
+    if (evoResult != FFX_API_RETURN_OK)
+        EvoSwapchain::MultiplierReady = 2;
+
+    // A custom FG makes its own swapchain
+    auto result = evoResult == FFX_API_RETURN_OK ? evoResult
+                  : _custom != nullptr
+                      ? FfxApiProxy::D3D12_CreateContext(&_custom->module, &_swapChainContext,
+                                                         &createSwapChainDesc.header, nullptr)
+                      : FfxApiProxy::D3D12_CreateContext(&_swapChainContext, &createSwapChainDesc.header, nullptr);
 
     if (result == FFX_API_RETURN_OK)
     {
@@ -1487,32 +1443,30 @@ bool FSRFG_Dx12::CreateSwapchain1Internal(IDXGIFactory* factory, ID3D12CommandQu
     createSwapChainDesc.desc = desc;
     createSwapChainDesc.swapchain = (IDXGISwapChain4**) swapChain;
 
-    // A custom FG makes its own swapchain (OptiScaler); ours declares API 4.0.0 with the 3.1.6 fallback (ILION)
     ffxCreateContextDescFrameGenerationSwapChainVersionDX12 versionDesc {};
-    ffxReturnCode_t result;
-    if (_custom != nullptr)
+    versionDesc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_VERSION_DX12;
+    versionDesc.version = FFX_FRAMEGENERATION_SWAPCHAIN_DX12_VERSION;
+
+    createSwapChainDesc.header.pNext = &versionDesc.header;
+
+    ffxReturnCode_t evoResult = FFX_API_RETURN_ERROR;
+    // EVOLUTION-593's own swapchain (x3, x4 and filling up to a number); if it can't be made, the usual one
+    if (_custom == nullptr && WantsEvoSwapchain())
     {
-        versionDesc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_VERSION_DX12;
-        versionDesc.version = FFX_FRAMEGENERATION_SWAPCHAIN_DX12_VERSION;
-        createSwapChainDesc.header.pNext = &versionDesc.header;
-        result = FfxApiProxy::D3D12_CreateContext(&_custom->module, &_swapChainContext, &createSwapChainDesc.header,
-                                                  nullptr);
+        IDXGISwapChain4* made = nullptr;
+        const HRESULT created = EvoSwapchain::Create(realFactory, realQueue, hwnd, desc, pFullscreenDesc, EvoCapacity(), &made);
+        evoResult = CreateEvoSwapchain(created, made, (IUnknown**) swapChain);
     }
-    else
-    {
-        result = FFX_API_RETURN_ERROR;
-        if (WantsEvoSwapchain())
-        {
-            IDXGISwapChain4* made = nullptr;
-            const HRESULT created = EvoSwapchain::Create(realFactory, realQueue, hwnd, desc, pFullscreenDesc, EvoCapacity(), &made);
-            result = CreateEvoSwapchain(created, made, (IUnknown**) swapChain);
-        }
-        if (result != FFX_API_RETURN_OK)
-        {
-            EvoSwapchain::MultiplierReady = 2;
-            result = CreateFgSwapchainContext(&_swapChainContext, &createSwapChainDesc.header);
-        }
-    }
+
+    if (evoResult != FFX_API_RETURN_OK)
+        EvoSwapchain::MultiplierReady = 2;
+
+    // A custom FG makes its own swapchain
+    auto result = evoResult == FFX_API_RETURN_OK ? evoResult
+                  : _custom != nullptr
+                      ? FfxApiProxy::D3D12_CreateContext(&_custom->module, &_swapChainContext,
+                                                         &createSwapChainDesc.header, nullptr)
+                      : FfxApiProxy::D3D12_CreateContext(&_swapChainContext, &createSwapChainDesc.header, nullptr);
 
     if (result == FFX_API_RETURN_OK)
     {

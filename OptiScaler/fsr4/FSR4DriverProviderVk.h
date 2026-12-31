@@ -53,17 +53,6 @@ class FSR4DriverProviderVk
     static FfxModule* Module() { return &_module; }
     static uint64_t VersionId() { return _upscaler.functions.versionId; }
     static const char* VersionName() { return _upscaler.versionName.c_str(); }
-    // ILION: whether the running Vulkan FFX upscaler is this driver provider (FFXFeature_Vk sets it), and its dll
-    static bool InUse() { return _inUse; }
-    static void SetInUse(bool inUse) { _inUse = inUse; }
-    static std::wstring Path()
-    {
-        if (!_module.filePath.empty() || _module.dll == nullptr)
-            return _module.filePath;
-        wchar_t path[MAX_PATH] {};
-        GetModuleFileNameW(_module.dll, path, MAX_PATH);
-        return path;
-    }
 
     static bool IsSupported(VkDevice device, VkPhysicalDevice physicalDevice, PFN_vkGetDeviceProcAddr gdpa);
 
@@ -94,5 +83,4 @@ class FSR4DriverProviderVk
     inline static DriverProvider _fg {};
     inline static FfxModule _fgModule {};
     inline static FfxModule _fgSwapchainModule {};
-    inline static bool _inUse = false;
 };

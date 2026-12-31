@@ -190,10 +190,8 @@ enum FpsOverlay : uint32_t
     FpsOverlay_DetailedGraph,
     FpsOverlay_Full,
     FpsOverlay_FullGraph,
-    FpsOverlay_ReflexTimings,
-    FpsOverlay_LowLatencyTimings = FpsOverlay_ReflexTimings, // upstream's name for the same rows
-    FpsOverlay_Latency, // ILION: frame times and both latency meters
-    FpsOverlay_Custom,  // ILION: the elements in FpsOverlayElements
+    FpsOverlay_LowLatencyTimings,
+    FpsOverlay_Custom, // FpsOverlayRows and FpsOverlayFpsRow
     FpsOverlay_COUNT,
 };
 
@@ -312,20 +310,9 @@ class Config
     CustomOptional<int> LogAsyncThreads { 4 };
     CustomOptional<bool> CreateDumps { false };
 
-    // AMD NR host settings (AMDNR GPL-3.0-or-later).
-    CustomOptional<std::string> DlssNrBackend { std::string() };
-    // ILION 1.5.2: the Mochizuki version folder (ILION/NR/Mochizuki/<version>; empty = newest) and whether its
-    // status page (the plugin's internal memory, version-checked) is read for the panel and the log
-    CustomOptional<std::string> MochiVersion { std::string() };
-    CustomOptional<bool> MochiStatus { true };
-    // Neural Rendering on/off key without opening ILION (virtual-key code; 0 = none). F6 by default
-    CustomOptional<int> MochiToggleKey { VK_F6 };
-    // Laboratory only: "d3d12" and/or "framereuse" enable those blocked Mochizuki features for an isolated test
-    CustomOptional<std::string> MochiLab { std::string() };
-    CustomOptional<bool> DlssNrEnabled { false };
-
     // optiscaler-renegado: NVIDIA Neural Rendering ([NrNvidia], dlssnr/nvidia)
     CustomOptional<bool> NvNrEnabled { false };
+    CustomOptional<int> NvNrToggleKey { VK_F6 };
     CustomOptional<uint32_t> NvNrPreset { 0 };
     CustomOptional<uint32_t> NvNrStyle { 0 };
     CustomOptional<float> NvNrIntensity { 1.0f };
@@ -374,7 +361,6 @@ class Config
 
     // DLSS
     CustomOptional<bool> DLSSEnabled { true };
-    CustomOptional<bool> DLSSAllowExternalBackend { false };
     CustomOptional<bool> RenderPresetOverride { false };
     CustomOptional<uint32_t> RenderPresetForAll { 0 };
     CustomOptional<uint32_t> RenderPresetDLAA { 0 };
@@ -448,20 +434,15 @@ class Config
     CustomOptional<float> MotionThreshold { 0.0f };
     CustomOptional<float> MotionScaleLimit { 10.0f };
 
-    // ILION graphics enhancements: one colour pass after the upscaler, off by default; neutral values skip it
-    CustomOptional<bool> GfxEnabled { false };
-    CustomOptional<bool> GfxTemperatureEnabled { true };
-    CustomOptional<float> GfxTemperature { 0.0f }; // -1 cool .. 1 warm
-    CustomOptional<bool> GfxBrightnessEnabled { true };
-    CustomOptional<float> GfxBrightness { 0.0f }; // -1..1, one stop each way
-    CustomOptional<bool> GfxContrastEnabled { true };
-    CustomOptional<float> GfxContrast { 0.0f }; // -1..1
-    CustomOptional<bool> GfxSaturationEnabled { true };
-    CustomOptional<float> GfxSaturation { 0.0f }; // -1..1
-    CustomOptional<bool> GfxVibranceEnabled { true };
-    CustomOptional<float> GfxVibrance { 0.0f }; // -1..1
-    CustomOptional<bool> GfxLocalContrastEnabled { false }; // experimental
-    CustomOptional<float> GfxLocalContrast { 0.0f };         // 0..1, neutral by default
+    // Magnifier
+    CustomOptional<bool> MagnifierEnabled { false };
+    CustomOptional<float> MagnifierSize { 15.f }; // % of screen Height
+    CustomOptional<int> MagnifierZoomFactor { 4 };
+    CustomOptional<float> MagnifierBorderSize { 0.3f };   // % of screen Height
+    CustomOptional<float> MagnifierCursorOffsetX { 0.f }; // Pixels
+    CustomOptional<float> MagnifierCursorOffsetY { 0.f }; // Pixels
+    CustomOptional<float, NoDefault> MagnifierStaticPosX; // % of screen Width, static pos enabled if both are defined
+    CustomOptional<float, NoDefault> MagnifierStaticPosY; // % of screen Height
 
     // EVOLUTION-593: smoothing and sharpness on the finished image, DirectX 11 games
     CustomOptional<bool> EvoSmoothEnabled { false };
@@ -470,33 +451,28 @@ class Config
     CustomOptional<float> EvoSmoothClean { 0.35f };   // 0..1
     CustomOptional<int> EvoSmoothShortcutKey { VK_DELETE };
 
+    // EVOLUTION-593: our menu
+    CustomOptional<int> EvoLanguage { 0 };        // 0: Windows' own, 1: Spanish, 2: English
+    CustomOptional<float> EvoMenuSize { 1.0f };   // 1: the whole width of the screen
+    CustomOptional<float> EvoMenuX { 0.5f };      // where it is when smaller, 0 to 1
+    CustomOptional<float> EvoMenuY { 0.94f };
+    CustomOptional<bool> EvoCounter { true };     // the FPS counter is the one with the tape, not OptiScaler's
+    CustomOptional<float> EvoCounterSize { 1.0f };
+
     // Menu
     CustomOptional<float, NoDefault> MenuScale;
+    CustomOptional<float, NoDefault> MenuHeight; // Unscaled, no value means default height
     CustomOptional<float> MenuShellSize { 1.0f }; // optiscaler-renegado: menu resized with the mouse
     CustomOptional<bool, SoftDefault> OverlayMenu { true };
     CustomOptional<int> ShortcutKey { VK_INSERT };
     CustomOptional<bool> ExtendedLimits { false };
     CustomOptional<bool> ShowFps { false };
-
-    // Hardware readings of the overlay, from HWiNFO or MSI Afterburner
-    CustomOptional<bool> HwGpuUsage { false };
-    CustomOptional<bool> HwGpuTemp { false };
-    CustomOptional<bool> HwGpuHotspot { false };
-    CustomOptional<bool> HwVram { false };
-    CustomOptional<bool> HwCpuUsage { false };
-    CustomOptional<bool> HwCpuTemp { false };
-    CustomOptional<bool> HwGpuPower { false };
-    CustomOptional<bool> HwCpuPower { false };
-    CustomOptional<bool> HwRam { false };
-    CustomOptional<bool> FpsOverlayLow1 { false };
-    CustomOptional<int> HwSource { 0 }; // 0 = auto, 1 = HWiNFO, 2 = MSI Afterburner
     /// 0 Top Left, 1 Top Right, 2 Bottom Left, 3 Bottom Right
     CustomOptional<FpsOverlayPos> FpsOverlayPosition { FpsOverlayPos_TopLeft };
     /// 0 Only FPS, 1 +Avg FPS & Upscaler info 2 +Frame Time,
     /// 3 +Upscaler Time, 4 +Frame Time Graph, 5 +Upscaler Time Graph
-    /// 6 +Reflex timings
-    CustomOptional<FpsOverlay> FpsOverlayType { FpsOverlay_JustFPS };
-    CustomOptional<uint32_t> FpsOverlayElements { 1 }; // ILION: elements of the Custom type (misc/IlionOverlay.h)
+    /// 6 +Low latency timings, 7 Custom rows
+    CustomOptional<FpsOverlay> FpsOverlayType { FpsOverlay_FullGraph };
     CustomOptional<int> FpsShortcutKey { VK_PRIOR };
     CustomOptional<int> FpsCycleShortcutKey { VK_NEXT };
     CustomOptional<bool> FpsOverlayHorizontal { false };
@@ -532,15 +508,28 @@ class Config
     CustomOptional<float> FpsOverlayShadowStrength { 0.4f };
     CustomOptional<uint32_t> FpsOverlayShadowColor { 0x000000 };
     CustomOptional<float> FpsOverlayRounding { 2.0f };
+    CustomOptional<float> MenuRounding { 2.0f };
     CustomOptional<bool> UseHQFont { true };
     CustomOptional<bool> DisableSplash { false };
     CustomOptional<float> FontSize { 14.0f };
     CustomOptional<std::wstring, NoDefault> TTFFontPath;
     CustomOptional<int> FGShortcutKey { VK_END };
+    CustomOptional<bool> LightTheme { false };
     CustomOptional<bool> OverlaysUseTheme { false };
-    CustomOptional<std::string> MenuLanguage { "es" };
-    CustomOptional<std::string> MenuUiPresentation { "full" }; // full or sputnik (EVO MINI)
-    CustomOptional<bool> IlionInfoLine { true };      // ILION: INFO line at the bottom of the menu
+    CustomOptional<float> MenuAccentColorR { 0.00f };
+    CustomOptional<float> MenuAccentColorG { 0.40f };
+    CustomOptional<float> MenuAccentColorB { 0.77f };
+    CustomOptional<float> MenuBGColorR { 0.0f };
+    CustomOptional<float> MenuBGColorG { 0.0f };
+    CustomOptional<float> MenuBGColorB { 0.0f };
+    CustomOptional<float> MenuBGColorA { 0.93f };
+    CustomOptional<bool> MenuBlur { true };
+    CustomOptional<float> MenuBlurStrength { 1.0f };
+    CustomOptional<bool> CustomTabEnabled { true };
+    CustomOptional<std::string> CustomTabCards {
+        "upscaler,sharpness,fg_selection,fg_fsrfg,fg_xefg,fg_dlssg,fg_flipmeter,"
+        "fg_reprojection,fg_optifg,fg_nvngx,fg_fsrfg_inputs,fg_sl_inputs,framerate"
+    }; // Comma separated ids of the boxes
 
     // Hooks
     CustomOptional<bool> HookOriginalNvngxOnly { false };
@@ -576,6 +565,7 @@ class Config
     };
 
     // Hotfixes
+    CustomOptional<bool> CheckForUpdate { false }; // EVOLUTION-593: it looks for OptiScaler's, not ours
     CustomOptional<bool, SoftDefault> DisableOverlays { false };
 
     CustomOptional<bool> SimulateWaitableObject { false };
@@ -626,12 +616,6 @@ class Config
     // FSR
     CustomOptional<bool> FsrDebugView { false };
     CustomOptional<int> FfxUpscalerIndex { 0 };
-    // ILION: index of the Vulkan native FFX list (FSR 3.1 of amd_fidelityfx_vk.dll, the AMD Vulkan driver's FSR 4);
-    // kept apart from the DX12 list's, which the Vulkan to DX12 interop also uses
-    CustomOptional<int> FfxUpscalerIndexVk { 0 };
-    // ILION: upscaling backend of FFX in Vulkan games: 0 automatic (native Vulkan where the implementation has it,
-    // the DX12 interop for dlls that need it), 1 native Vulkan only, 2 DX12 interop
-    CustomOptional<int> IlionVulkanBackend { 0 };
     // Custom upscaler name (misc/CustomProviders.h) of each API, stored in the API's upscaler setting in place of
     // the upscaler it runs as, empty for the regular upscalers
     CustomOptional<std::string, NoDefault> CustomUpscalerDx11;
@@ -669,11 +653,10 @@ class Config
     CustomOptional<float> FsrMinDisOccAcc { 0.0f };
 
     // FSR4
-    CustomOptional<FSR4Model, NoDefault> Fsr4Model; // FSR 4 network (FSR4Models), unset = automatic
     // Overrides the FSR 4 support detected for the GPU
     CustomOptional<FSR4Support> Fsr4GpuSupport { FSR4Support::None };
     CustomOptional<uint32_t, NoDefault> Fsr4Preset;
-    CustomOptional<std::wstring, NoDefault> Fsr4SrVariant;
+    CustomOptional<FSR4Model, NoDefault> Fsr4Model;
     CustomOptional<bool> Fsr4EnableWatermark { false };
     CustomOptional<bool, SoftDefault> Fsr4DoNotLoadAmdxc64 { false };
 
@@ -719,23 +702,10 @@ class Config
 
     // Plugins
     CustomOptional<std::wstring, NoDefault> PluginPath;
-    CustomOptional<std::wstring, NoDefault> XeMfgVariant; // ILION: folder of plugins/XeMFG loaded as the XeMFG variant, empty = none
-    // ILION dev.50: the XeMFG Vulkan bridge (with_dx12/vk_with_dx12_sc) is suspended; it runs only when this is true,
-    // never because an FGOutput=XeFG came with the ini
-    CustomOptional<bool> XeMfgVulkanExperimental { true }; // ILION 1.5.1: on, as the 1.4.1.2 ini had it (auto read as off in 1.5.0 hid XeFG on Vulkan)
-    // ILION dev.53: back buffers of the bridge's D3D12 FG swapchain (Vulkan games), 3-16. XeMFG's flip queue paces a
-    // batch of generated frames only when the chain has room for it (MFG Unlocker: "native_chain_too_small" with 3)
-    CustomOptional<int> XeMfgVulkanBuffers { 8 };
     CustomOptional<bool> LoadSpecialK { false };
     CustomOptional<bool> LoadReShade { false };
-    CustomOptional<std::string, NoDefault> ReShadeAddedEffects; // ILION: effects added to the ReShade panel, "file|technique;..."
     CustomOptional<bool> LoadCustomAmdxc64OnRdna2 { false };
-    CustomOptional<bool> LoadAsiPlugins { true }; // ILION 1.5.1: on, as the 1.4.1.2 ini had it (XeMFG variants, MFG-Unlocker, OptiPatcher)
-    // ILION v1.4.1.3: NVIDIA's DLSS FG stays at 2X on RTX 40/30/20 (Streamline reports one generated frame), and so do the
-    // DLSSG replacements (XMX, DLSSG-XeFG, ANR FG). MFG-Unlocker (dashdogy, its XeMFG variant folder) lifts that limit.
-    // Unset (auto): loaded on RTX 40 only; true: also RTX 30/20 (its author calls that route experimental); false: never.
-    // Never with ILION's XeFG output, in Vulkan games, beside SM86 or Artur's enabler, or when it's already loaded
-    CustomOptional<bool> NvidiaMfgUnlock { false };
+    CustomOptional<bool> LoadAsiPlugins { false };
     CustomOptional<int> LateAsiPluginsDelay { 30 };
 
     // Frame Generation
@@ -751,6 +721,8 @@ class Config
     CustomOptional<bool> FGSkipReset { false };
     CustomOptional<bool> FGEvoGenerator { false }; // EVOLUTION-593: FSR FG presents, EVOLUTION-593 generates the frame
     CustomOptional<bool> FGEvoCarry { true };     // EVOLUTION-593: generator 2.x (surfaces carried forward); false: 1.11
+    CustomOptional<bool> FGEvoGuard { true };     // EVOLUTION-593: what is behind does not show through who moves
+    CustomOptional<bool> FGEvoNetwork { false };  // EVOLUTION-593: generator B, the neural network
     CustomOptional<int> FGEvoMultiplier { 2 };     // EVOLUTION-593: frames shown per real one: 2, 3, 4
     CustomOptional<int> FGEvoTarget { 0 };         // EVOLUTION-593: only the frames missing to show this many a second; 0: the multiplier
     CustomOptional<int> FGAllowedFrameAhead { 1 };
@@ -770,6 +742,8 @@ class Config
     // Unset (auto) follows the game's DLSSG state when FG Input is DLSSG, use IsFGEnabled() to read
     CustomOptional<bool, SoftDefault> FGEnabled { false };
     CustomOptional<bool> FGUseMutexForSwapchain { true };
+    CustomOptional<bool> FGMakeMVCopy { true };
+    CustomOptional<bool> FGMakeDepthCopy { true };
     CustomOptional<bool> FGResourceFlip { false };
     CustomOptional<bool> FGResourceFlipOffset { false };
     CustomOptional<bool> FGHudlessFlip { false };
@@ -811,6 +785,10 @@ class Config
     CustomOptional<float> FGDepthScaleMax { 10000.0f };
 
     // FSR-FG
+    CustomOptional<bool> FGDebugView { false };
+    CustomOptional<bool> FGDebugResetLines { false };
+    CustomOptional<bool> FGDebugTearLines { false };
+    CustomOptional<bool> FGDebugPacingLines { false };
     CustomOptional<bool> FGAsync { false };
     CustomOptional<bool> FGFramePacingTuning { true };
     CustomOptional<float> FGFPTSafetyMarginInMs { 0.01f };
@@ -822,6 +800,7 @@ class Config
 
     CustomOptional<bool> FSRFGSkipConfigForHudless { false };
     CustomOptional<bool> FSRFGSkipDispatchForHudless { false };
+    CustomOptional<bool> FSRFGEnableWatermark { false };
     // Custom FFX FG name (misc/CustomProviders.h) used by FSR FG, empty for the regular one
     CustomOptional<std::string, NoDefault> FSRFGProvider;
 
@@ -851,9 +830,6 @@ class Config
                                            // but someone just uses real DLSSG
     CustomOptional<bool> FGDLSSGOverrideForceDMFG { false };   // Overrides game's DLSSG mode to Dynamic
     CustomOptional<bool> FGDLSSGForceDMFG { false };           // Overrides Opti's DLSSG mode to Dynamic
-    // ILION Dynamic for the game's DLSSG (experimental): a fixed mode (eOn) whose count ILION's own controller picks up
-    // to OverrideInterpolationCount, instead of the backend's eDynamic (OverrideForceDMFG)
-    CustomOptional<bool> FGDLSSGIlionDynamic { false };
     CustomOptional<float> FGDLSSGFramerateTargetDMFG { 0.0f }; // 0.0 means auto-detects the display refresh rate
 
     // Flip Meter
@@ -879,9 +855,7 @@ class Config
     CustomOptional<bool> FN_ForceLatencyFlex { false };
     CustomOptional<LFXMode> FN_LatencyFlexMode { LFXMode::Conservative };
     CustomOptional<ForceReflex> FN_ForceReflex { ForceReflex::InGame };
-    // ILION Intelligent Activation: 0 automatic, 1 manual, 2 off. Not set: derived from the options above
-    CustomOptional<int, NoDefault> IlionLatencyMode;
-    CustomOptional<LowLatencyInput> LowLatencyInput { LowLatencyInput::Auto }; // TODO: no reading/saving to config
+    CustomOptional<LowLatencyInput> LowLatencyInput { LowLatencyInput::Auto };
     CustomOptional<LowLatencyMode> LowLatencyOutput { LowLatencyMode::Auto };
 
     // Inputs
@@ -902,8 +876,6 @@ class Config
     // Framerate
     CustomOptional<float> FramerateLimit { 0.0f };
     CustomOptional<int> RealFramerateLimit { 0 }; // EVOLUTION-593: the game's own frames, before the generated ones. 0: none
-    // ILION dev.51: latency regulator (misc/IlionRegulator.h): 0 off, 1 balanced (2 frames in flight), 2 maximum (1)
-    CustomOptional<int> IlionLatencyRegulator { 0 };
 
     // HDR
     CustomOptional<bool> ForceHDR { false };
@@ -922,24 +894,22 @@ class Config
     bool LoadFromPath(const wchar_t* InPath);
     bool SaveIni();
     bool SaveXeFG();
-    bool SaveMenuPreferences();
 
-    // Writes only the settings of the upscaler chosen in ILION's selector, at once, like SaveMenuPreferences
-    bool SaveUpscalerChoice();
-    bool SaveXeMfgVariant();
+    // Keys that aren't OptiScaler options (plugin settings), kept in the ini as they are
     bool SaveEvoMultiplier();
     bool SaveEvoTarget();
     bool SaveRealFramerateLimit();
     bool SaveFrameGenChoice();
     bool SaveReShadeLoad(); // optiscaler-renegado: ReShade installed from the menu
 
-    // ILION v1.4.0: values of the ini as they are, for the plugin API ([Plugin.<name>] sections, OptiScaler
-    // v10). SaveRawValues writes only those sections to the file, the rest of it stays as it is
+  private:
+    bool SaveOne(const char* section, const char* key, const std::string& value);
+
+  public:
     std::optional<std::string> GetRawValue(const char* section, const char* key);
     void SetRawValue(const char* section, const char* key, const char* value);
     void DeleteRawValue(const char* section, const char* key);
     bool SaveRawValues();
-
 
     void CheckUpscalerFiles();
 

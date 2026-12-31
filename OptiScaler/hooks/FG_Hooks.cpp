@@ -1621,9 +1621,7 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
         }
     }
 
-    const bool measureDynamicPresent = willPresent && FrameLimit::xeFGDynamicActive();
     const UINT64 sentFrame = fg != nullptr ? fg->LastDispatchedFrame() : 0; // EVOLUTION-593: for the smoothness notes
-    const double dynamicPresentStart = measureDynamicPresent ? Util::MillisecondsNow() : 0.0;
     HRESULT result;
     const auto presentStart = Util::MillisecondsNow();
     RenPausas::Step("frame preparation");
@@ -1632,21 +1630,6 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
         result = o_FGSCPresent(This, SyncInterval, Flags);
     else
         result = o_FGSCPresent1((IDXGISwapChain1*) This, SyncInterval, Flags, pPresentParameters);
-
-    state.lastFGPresentMs = measureDynamicPresent ? Util::MillisecondsNow() - dynamicPresentStart : 0.0;
-    if (measureDynamicPresent && fgFeatureActive && state.currentFG != nullptr)
-    {
-        xefg_swapchain_present_status_t status {};
-        bool valid = false;
-        if (result == S_OK && XeFGProxy::GetLastPresentStatus() != nullptr &&
-            state.currentFG->SwapchainContext() != nullptr)
-        {
-            valid = XeFGProxy::GetLastPresentStatus()(
-                        static_cast<xefg_swapchain_handle_t>(state.currentFG->SwapchainContext()), &status) ==
-                    XEFG_SWAPCHAIN_RESULT_SUCCESS;
-        }
-        state.xefgPresentTelemetry.Record(Util::MillisecondsNow(), result == S_OK, valid, status.framesPresented);
-    }
 
     if (gameQueue != nullptr)
         InputCommon::fg_game_present(gameQueue, true, frameMultiplier);
@@ -1694,10 +1677,9 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
     if (state.swapchainInteropApi == SwapchainInteropApi::None)
         Hudfix_Dx12::PresentEnd();
 
-    // DXVK's DXGI presents through Vulkan where the limiter already sleeps. ILION: a target cap ("Use target as cap")
-    // is always this limiter's: it counts the real multiplier, Reflex and XeLL pace real frames with the FPS limit only
-    if (willPresent && state.activeFgOutput != FGOutput::NoFG && !IdentifyGpu::getPrimaryGpu().dxgiIsDxvk &&
-        (FrameLimit::targetCapActive() || (!state.reflexLimitsFps && !InputCommon::can_limit_fps())))
+    // DXVK's DXGI presents through Vulkan where the limiter already sleeps
+    if (willPresent && !state.reflexLimitsFps && state.activeFgOutput != FGOutput::NoFG &&
+        !IdentifyGpu::getPrimaryGpu().dxgiIsDxvk && !InputCommon::can_limit_fps())
     {
         FrameLimit::sleep(fg != nullptr ? fg->IsActive() && !fg->IsPaused() : false);
     }

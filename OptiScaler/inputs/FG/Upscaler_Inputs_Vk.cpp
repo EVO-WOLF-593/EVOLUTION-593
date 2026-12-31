@@ -7,6 +7,7 @@
 #include <MathUtils.h>
 #include <hudfix/Hudfix_Vk.h>
 #include <hooks/VulkanwDx12_Hooks.h>
+#include <with_dx12/EvoVkBridge.h>
 
 #include <nvsdk_ngx_vk.h>
 
@@ -49,15 +50,22 @@ void UpscalerInputsVk::UpscaleStart(VkCommandBuffer cmdBuffer, NVSDK_NGX_Paramet
     auto constants = UpscalerInputs::GetFGConstants(feature);
     fg->EvaluateState(constants);
 
+    // EVOLUTION-593: with the bridge the numbers go straight to the DirectX 12 generator, the images through fg
+    auto bridge = EvoVkBridge::Current();
+    IFGFeature* numbers = bridge != nullptr ? bridge->Generator() : fg;
+
     // Present dispatches the previous frame's data
-    if (fg->Mutex.getOwner() == 2)
+    if (numbers->Mutex.getOwner() == 2)
     {
         LOG_TRACE("Waiting for present!");
-        fg->Mutex.lock(4);
-        fg->Mutex.unlockThis(4);
+        numbers->Mutex.lock(4);
+        numbers->Mutex.unlockThis(4);
     }
 
-    fg->StartNewFrame();
+    numbers->StartNewFrame();
+
+    if (bridge != nullptr)
+        bridge->FollowNewFrame(cmdBuffer, (uint64_t) feature->TargetWidth() * feature->TargetHeight());
 
     int reset = 0;
     float mvScaleX = 0.0f;
@@ -73,12 +81,12 @@ void UpscalerInputsVk::UpscaleStart(VkCommandBuffer cmdBuffer, NVSDK_NGX_Paramet
 
     auto camera = UpscalerInputs::GetCameraValues(*parameters, feature);
     auto aspectRatio = (float) feature->DisplayWidth() / (float) feature->DisplayHeight();
-    fg->SetCameraValues(camera.cameraNear, camera.cameraFar, camera.cameraVFov, aspectRatio, camera.meterFactor);
-    fg->SetFrameTimeDelta(state.lastFGFrameTime);
-    fg->SetMVScale(mvScaleX, mvScaleY);
-    fg->SetJitter(jitterX, jitterY);
-    fg->SetReset(reset);
-    fg->SetInterpolationRect(feature->DisplayWidth(), feature->DisplayHeight());
+    numbers->SetCameraValues(camera.cameraNear, camera.cameraFar, camera.cameraVFov, aspectRatio, camera.meterFactor);
+    numbers->SetFrameTimeDelta(state.lastFGFrameTime);
+    numbers->SetMVScale(mvScaleX, mvScaleY);
+    numbers->SetJitter(jitterX, jitterY);
+    numbers->SetReset(reset);
+    numbers->SetInterpolationRect(feature->DisplayWidth(), feature->DisplayHeight());
 
     if (!Config::Instance()->IsFGEnabled())
         return;
@@ -86,13 +94,23 @@ void UpscalerInputsVk::UpscaleStart(VkCommandBuffer cmdBuffer, NVSDK_NGX_Paramet
     if (!fg->IsActive() && !fg->IsPaused())
         fg->Activate();
 
-    auto mvWidth = feature->LowResMV() ? feature->RenderWidth() : feature->TargetWidth();
-    auto mvHeight = feature->LowResMV() ? feature->RenderHeight() : feature->TargetHeight();
+    // EVOLUTION-593: the upscaler still has the size of the frame before, and some games change it while playing
+    unsigned int renderWidth = 0;
+    unsigned int renderHeight = 0;
+    if (parameters->Get(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, &renderWidth) != NVSDK_NGX_Result_Success ||
+        parameters->Get(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, &renderHeight) != NVSDK_NGX_Result_Success ||
+        renderWidth == 0 || renderHeight == 0)
+    {
+        renderWidth = feature->RenderWidth();
+        renderHeight = feature->RenderHeight();
+    }
+
+    auto mvWidth = feature->LowResMV() ? renderWidth : feature->TargetWidth();
+    auto mvHeight = feature->LowResMV() ? renderHeight : feature->TargetHeight();
 
     SetResource(fg, parameters, NVSDK_NGX_Parameter_MotionVectors, FG_ResourceType::Velocity, cmdBuffer, mvWidth,
                 mvHeight);
-    SetResource(fg, parameters, NVSDK_NGX_Parameter_Depth, FG_ResourceType::Depth, cmdBuffer, feature->RenderWidth(),
-                feature->RenderHeight());
+    SetResource(fg, parameters, NVSDK_NGX_Parameter_Depth, FG_ResourceType::Depth, cmdBuffer, renderWidth, renderHeight);
 }
 
 void UpscalerInputsVk::UpscaleEnd(VkCommandBuffer cmdBuffer, const NVSDK_NGX_Resource_VK* output)

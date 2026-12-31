@@ -14,7 +14,6 @@ class PluginApi
     {
         std::string name;
         std::string description;
-        std::string plugin; // ILION: the plugin's name, its [Plugin.<name>] section (the menu groups tabs by plugin)
     };
 
     // Calls OptiPluginInit of a loaded ASI plugin, once per module
@@ -29,5 +28,5 @@ class PluginApi
     static std::vector<TabInfo> GetTabs();
 
     // Draws a registered tab inside of the menu, colorMap adjusts colors for the HDR menu
-    static void DrawTab(size_t index, float menuScale, ImVec4 (*colorMap)(const ImVec4&) = nullptr); // ILION: colorMap optional
+    static void DrawTab(size_t index, float menuScale, ImVec4 (*colorMap)(const ImVec4&));
 };

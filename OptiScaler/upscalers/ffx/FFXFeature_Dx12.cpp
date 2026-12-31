@@ -22,9 +22,6 @@ FFXFeatureDx12::FFXFeatureDx12(unsigned int InHandleId, NVSDK_NGX_Parameter* InP
     // Regular dlls go first, so their name lookups don't find the custom dll
     FfxApiProxy::InitFfxDx12();
 
-    // Old feature is already released at this point, safe to change the upscaler dll (ILION's FSR 4 variants)
-    FfxApiProxy::ApplyPendingSrVariant();
-
     if (customUpscaler.empty())
     {
         _moduleLoaded = FfxApiProxy::IsSRReady();
@@ -557,11 +554,6 @@ bool FFXFeatureDx12::InitFFX(const NVSDK_NGX_Parameter* InParameters)
 
         auto& upscalerIndex =
             Config::Instance()->FfxUpscalerIndexFor(_customUpscaler != nullptr ? _customUpscaler->name : "");
-
-        // ILION: unless picked by hand in Advanced, the provider the dll in use runs itself (a community build its
-        // own, not the AMD driver's that every FFX dll also lists)
-        if (_customUpscaler == nullptr && !FfxApiProxy::SrIndexManual())
-            upscalerIndex.set_volatile_value(FfxApiProxy::SrAutomaticIndex(versions.ids));
 
         if (upscalerIndex.value_or_default() < 0 || upscalerIndex.value_or_default() >= versions.ids.size())
             upscalerIndex.set_volatile_value(0);

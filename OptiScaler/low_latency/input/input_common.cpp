@@ -1,5 +1,4 @@
 #include "pch.h"
-#include <misc/FrameLimit.h>
 
 #include <misc/IdentifyGpu.h>
 
@@ -1025,11 +1024,8 @@ bool InputCommon::get_timing_data(TimingData& timingDataOut)
         uint64_t end = 0;
 
         // Please don't look, just thought it would be least work
-        // ILION 1.5: these reports are made from the game's markers. Their driver, OS render queue and GPU render times
-        // are fixed placeholders for the games that read the reports (add_marker_to_report), not measurements: the
-        // panel's range and bars use only the measured simulation, render submit and present times
         auto pTimes = (const uint64_t*) &frameReport.simStartTime;
-        const auto timeCount = (const uint64_t*) &frameReport.presentEndTime - pTimes + 1;
+        const auto timeCount = (const uint64_t*) &frameReport.gpuRenderEndTime - pTimes + 1;
         for (auto i = 0; i < timeCount; i++)
         {
             auto& time = pTimes[i];
@@ -1056,9 +1052,9 @@ bool InputCommon::get_timing_data(TimingData& timingDataOut)
         UPDATE_TIMING_ENTRY(sim, simulation)
         UPDATE_TIMING_ENTRY(renderSubmit, renderSubmit)
         UPDATE_TIMING_ENTRY(present, present)
-        timingDataOut.driver.reset();
-        timingDataOut.osRenderQueue.reset();
-        timingDataOut.gpuRender.reset();
+        UPDATE_TIMING_ENTRY(driver, driver)
+        UPDATE_TIMING_ENTRY(osRenderQueue, osRenderQueue)
+        UPDATE_TIMING_ENTRY(gpuRender, gpuRender)
 
         return true;
     };

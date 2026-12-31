@@ -203,8 +203,7 @@ bool FFXFeatureVk::InitFFX(const NVSDK_NGX_Parameter* InParameters)
         _contextDesc.header.pNext = &backendDesc.header;
 
         auto& upscalerIndex =
-            _customUpscaler != nullptr ? Config::Instance()->FfxUpscalerIndexFor(_customUpscaler->name)
-                                    : Config::Instance()->FfxUpscalerIndexVk; // ILION: Vulkan has its own index (menu)
+            Config::Instance()->FfxUpscalerIndexFor(_customUpscaler != nullptr ? _customUpscaler->name : "");
 
         if (upscalerIndex.value_or_default() < 0 || upscalerIndex.value_or_default() >= versions.ids.size())
             upscalerIndex.set_volatile_value(0);
@@ -242,7 +241,6 @@ bool FFXFeatureVk::InitFFX(const NVSDK_NGX_Parameter* InParameters)
             _ffx = FfxApiProxy::VkFfxModule_SR();
         }
 
-        FSR4DriverProviderVk::SetInUse(_ffx == FSR4DriverProviderVk::Module()); // ILION menu
         backendDesc.header.type = FfxApiProxy::VkBackendType(_ffx);
 
         if (_ffx->CreateContext == nullptr)
@@ -263,8 +261,7 @@ bool FFXFeatureVk::InitFFX(const NVSDK_NGX_Parameter* InParameters)
 
     auto& versions = _customUpscaler != nullptr ? _customUpscaler->versions : State::Instance().ffxUpscalerVersionsVk;
     auto& upscalerIndex =
-        _customUpscaler != nullptr ? Config::Instance()->FfxUpscalerIndexFor(_customUpscaler->name)
-                                    : Config::Instance()->FfxUpscalerIndexVk; // ILION: Vulkan has its own index (menu)
+        Config::Instance()->FfxUpscalerIndexFor(_customUpscaler != nullptr ? _customUpscaler->name : "");
     _name = "FSR";
     parse_version(versions.names[upscalerIndex.value_or_default()]);
 

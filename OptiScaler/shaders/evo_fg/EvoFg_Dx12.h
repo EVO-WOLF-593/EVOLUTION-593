@@ -14,6 +14,7 @@
 #include "EvoCapture_Dx12.h"
 #include "EvoFlow_Dx12.h"
 #include "EvoMatch_Dx12.h"
+#include "EvoNet_Dx12.h"
 
 #include <atomic>
 #include <memory>
@@ -36,6 +37,9 @@ class EvoFg_Dx12 : public Shader_Dx12
     // Graphics card time of the last frames generated, all of a real frame together
     inline static std::atomic<double> GpuMs { 0.0 };
 
+    // For the menu: generator B. 0 not asked for, 1 working, 2 this card cannot, 3 not on this frame (only halfway between two, X2, and with the game's depth)
+    inline static std::atomic<int> NetworkState { 0 };
+
     struct Frame
     {
         Input present;  // the current frame as presented, with the HUD
@@ -49,6 +53,8 @@ class EvoFg_Dx12 : public Shader_Dx12
         float mvScaleX = 1, mvScaleY = 1;
         bool reset = false;
         bool guessed = false; // the motion is another program's guess, not the game's: mended with the picture (phase 6)
+        bool farOff = false; // without the guard against what is behind (phase 7), to compare
+        bool network = false; // generator B: the neural network over the picture made here (EvoNet_Dx12)
         bool carry = true; // phase 2.0: the motion field; false: the generator as it was in 1.11, to compare
         uint64_t frameId = 0;
     };
@@ -82,6 +88,8 @@ class EvoFg_Dx12 : public Shader_Dx12
         float hasRing, ringW, ringH; // the HUD memory at 1/8 (phase 1.11)
         float hasShade;             // the darkening towards the corners (phase 2.2)
         float hasField;             // the motion field and the previous depth (phase 2.0)
+        float farOff;               // without the guard against what is behind (phase 7)
+        float network;              // generator B makes the picture
     };
 
     FrameDescriptorHeap _frameHeaps[EvoFg_NUM_OF_HEAPS];
@@ -90,6 +98,7 @@ class EvoFg_Dx12 : public Shader_Dx12
     std::unique_ptr<EvoFlow_Dx12> _flow; // the optical flow (phase 4)
     std::unique_ptr<EvoField_Dx12> _field; // the motion field and the previous depth (phase 2.0)
     std::unique_ptr<EvoFlowPass_Dx12> _clean; // takes away the specks (phase 2.3)
+    std::unique_ptr<EvoNet_Dx12> _net;         // generator B, made the first time it is asked for
     ID3D12Resource* _raw = nullptr;           // the generated frame before that
     D3D12_RESOURCE_STATES _rawState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     uint64_t _flowFrameId = 0;           // the frame the flow last ran for

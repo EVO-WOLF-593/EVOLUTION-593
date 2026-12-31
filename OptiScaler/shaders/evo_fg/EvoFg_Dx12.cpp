@@ -2,6 +2,7 @@
 #include "EvoFg_Dx12.h"
 
 #include <State.h>
+#include <misc/EvoFluidez.h>
 #include "precompile/EvoFg_Shader.h"
 #include "precompile/EvoClean_Shader.h"
 
@@ -93,6 +94,8 @@ bool EvoFg_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, const Frame& given
         const auto a = _previous->GetDesc(), b = _current->GetDesc();
         reset = a.Width != b.Width || a.Height != b.Height || a.Format != b.Format;
     }
+    if (reset && count > 0)
+        EvoFluidez::Again++;
 
     const auto outDesc = outputs[0].resource->GetDesc();
     auto mvDesc = frame.motion.resource->GetDesc();
@@ -269,6 +272,13 @@ bool EvoFg_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, const Frame& given
     constants.ringH = (float) ringH;
     constants.hasShade = shade != nullptr ? 1.0f : 0.0f;
     constants.hasField = field == nullptr ? 0.0f : frame.guessed ? 2.0f : 1.0f;
+    constants.farOff = frame.farOff ? 1.0f : 0.0f;
+    // Generator B: known before, so that A does not make a picture nobody sees
+    if (frame.network && !reset && _net == nullptr)
+        _net = std::make_unique<EvoNet_Dx12>(_device);
+    const bool network = frame.network && !reset && clean && flow != nullptr && frame.debugView == 0 && std::abs(t - 0.5f) < 0.1f && // it was taught halfway
+                         _net->Ready((uint32_t) outDesc.Width, outDesc.Height);
+    constants.network = network ? 1.0f : 0.0f;
     constants.t = t;
     constants.hasHudless = hudless ? 1.0f : 0.0f;
     constants.hudThreshold = clean && frame.debugView == 0 ? 0.0f : 0.03f; // 0: the cleaning puts the HUD on, after its work
@@ -292,6 +302,39 @@ bool EvoFg_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, const Frame& given
     cmdList->SetPipelineState(_pipelineState);
     cmdList->SetComputeRootDescriptorTable(0, heap.GetTableGPUStart());
     cmdList->Dispatch((UINT) ((outDesc.Width + 15) / 16), (outDesc.Height + 15) / 16, 1);
+    // Generator B: the network makes the picture; what A wrote stays where the HUD is
+    if (!frame.network)
+        NetworkState = 0;
+    else if (!reset)
+    {
+        int state = _net->IsInit() ? 3 : 2;
+        if (network)
+        {
+            EvoNet_Dx12::Input in;
+            in.previous = _previous, in.current = _current, in.field = field, in.flow = flow, in.t = t;
+            in.previousDepth = previousDepth, in.depth = frame.depth.resource, in.nearIsLarge = frame.invertedDepth;
+            in.depthArea[0] = fieldIn.depthAreaW, in.depthArea[1] = fieldIn.depthAreaH;
+            const auto rawDesc = given.motion.resource->GetDesc(); // as it came: 0 where it is not known
+            in.motion = given.motion.resource;
+            in.motionSure = !given.guessed; // in the game's own, 0 is still, not unknown
+            in.shade = shade;
+            in.motionArea[0] = given.mvAreaWidth > 0 ? given.mvAreaWidth : (float) rawDesc.Width;
+            in.motionArea[1] = given.mvAreaHeight > 0 ? given.mvAreaHeight : (float) rawDesc.Height;
+            in.motionScale[0] = given.mvScaleX, in.motionScale[1] = given.mvScaleY;
+            if (!hudless)
+            {
+                Barrier(cmdList, _hud[1 - _hudRead], _hudState[1 - _hudRead], kRead);
+                _hudState[1 - _hudRead] = kRead;
+                in.hud = _hud[1 - _hudRead];
+            }
+            if (_net->Run(cmdList, in, _raw, (uint32_t) outDesc.Width, outDesc.Height))
+                state = 1;
+        }
+        if (NetworkState.exchange(state) != state)
+            LOG_INFO("[{}] EVOLUTION-593 generator B: {}", _name, state == 1 ? "working" : state == 2 ? "not on this card" : "not on this frame");
+        if (static uint32_t made = 0; state == 1 && ++made % 300 == 0)
+            LOG_INFO("[{}] EVOLUTION-593 generator B: {} frames made, the graphics card takes {:.2f} ms with A", _name, made, GpuMs.load());
+    }
     if (clean)
     {
         Barrier(cmdList, _raw, _rawState, kRead);
@@ -301,7 +344,7 @@ bool EvoFg_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, const Frame& given
         struct alignas(256) CleanConstants
         {
             float w, h, on, hasHudless;
-        } k { (float) outDesc.Width, (float) outDesc.Height, frame.debugView != 0 ? 0.0f : frame.guessed ? 2.0f : 1.0f, hudless && !reset && frame.debugView == 0 ? 1.0f : 0.0f };
+        } k { (float) outDesc.Width, (float) outDesc.Height, frame.debugView != 0 || network ? 0.0f : frame.guessed ? 2.0f : 1.0f, hudless && !reset && frame.debugView == 0 ? 1.0f : 0.0f };
         ID3D12Resource* srvs[4] = { _raw, _hud[1 - _hudRead], _present, _current };
         const DXGI_FORMAT formats[4] = { DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_UNKNOWN };
         written = _clean->Run(cmdList, srvs, formats, output.resource, DXGI_FORMAT_UNKNOWN, k,

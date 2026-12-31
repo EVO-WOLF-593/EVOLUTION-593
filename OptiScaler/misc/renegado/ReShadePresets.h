@@ -2,7 +2,9 @@
 
 // optiscaler-renegado: presets loaded from the menu. A chosen .ini is copied into <game>\reshade-presets (an untouched
 // second copy in reshade-presets\originales) and ReShade is told to use it. Effects the preset needs and aren't on
-// disk can be downloaded with ILION's catalogue (misc/IlionReShadeCatalog.h).
+// disk can be downloaded with the catalogue (misc/EvoReShadeStore.h).
+
+#include <misc/EvoReShadeStore.h>
 
 #include <filesystem>
 #include <string>
@@ -36,7 +38,7 @@ struct Effect
     std::string file;
     bool onDisk = false;
     bool notInCatalogue = false; // known once the catalogue has been read
-    std::string error;           // why its download failed (the catalogue's English text)
+    EvoReShadeStore::Error error = EvoReShadeStore::Error::None; // why its download failed
 };
 
 std::string Utf8(const std::filesystem::path& path);

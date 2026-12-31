@@ -36,10 +36,11 @@ class IFGFeature_Vk : public virtual IFGFeature
         uint32_t height = 0;
     };
 
-  private:
+    // EVOLUTION-593: not private, EvoVkBridge frees them with the device
     ImageCopy _copies[BUFFER_COUNT][ResourceTypeCOUNT] {};
     ImageCopy _flipped[BUFFER_COUNT][ResourceTypeCOUNT] {};
 
+  private:
     std::unique_ptr<UiUnblend_Vk> _uiUnblend;
 
     // 0: none, 1: straight alpha, 2: premultiplied alpha
@@ -128,7 +129,7 @@ class IFGFeature_Vk : public virtual IFGFeature
     bool HasSwapchain() const { return _swapchain != VK_NULL_HANDLE; }
     VkFormat SwapchainFormat() const { return _swapchainFormat; }
     VkExtent2D SwapchainExtent() const { return _swapchainExtent; }
-    bool OwnsSwapchain(VkSwapchainKHR swapchain) const
+    virtual bool OwnsSwapchain(VkSwapchainKHR swapchain) const // EVOLUTION-593: virtual, EvoVkBridge has several
     {
         return swapchain != VK_NULL_HANDLE && swapchain == _swapchain;
     }

@@ -17,9 +17,6 @@
 #include <wrapped/wrapped_factory.h>
 
 #include <misc/FrameLimit.h>
-#include <misc/IlionDynamicMfg.h>
-#include <misc/IlionLatency.h>
-#include <misc/IlionRegulator.h>
 #include <misc/DeferredRelease.h>
 
 #include <d3d11.h>
@@ -403,7 +400,6 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
     ID3D11Device* device = nullptr;
     ID3D12Device* device12 = nullptr;
     ID3D12CommandQueue* cq = nullptr;
-    bool ilionInterpolated = false; // ILION latency: frames made by frame generation aren't followed
 
     bool isD3D11 = false;
 
@@ -437,9 +433,7 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
 
         if (isCurrent)
         {
-            // ILION: through the Vulkan -> D3D12 bridge the game's API stays Vulkan
-            State::Instance().swapchainApi =
-                State::Instance().swapchainInteropApi == SwapchainInteropApi::VkwDx12 ? Vulkan : DX12;
+            State::Instance().swapchainApi = DX12;
 
             if (State::Instance().currentCommandQueue == nullptr)
                 State::Instance().currentCommandQueue = cq;
@@ -470,8 +464,7 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
     InputCommon::update();
 
     // Upscaler GPU time computation
-    if (willPresent && State::Instance().swapchainInteropApi != SwapchainInteropApi::VkwDx12 &&
-        (fg == nullptr || !fg->IsActive() || fg->IsPaused()))
+    if (willPresent && (fg == nullptr || !fg->IsActive() || fg->IsPaused()))
     {
         if (auto currentFeature = State::Instance().currentFeature; currentFeature != nullptr)
         {
@@ -580,7 +573,7 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
 
         if (isD3D11 && isCurrent)
             EvoSmooth::Apply(pSwapChain);
-        else if (cq != nullptr && isCurrent && State::Instance().swapchainInteropApi == SwapchainInteropApi::None)
+        else if (cq != nullptr && isCurrent && State::Instance().swapchainInteropApi != SwapchainInteropApi::Dx11wDx12)
             EvoSmooth::Apply(pSwapChain, cq);
 
         // Draw overlay
@@ -598,9 +591,6 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
                 fgFrameMultiplier = fg->GetInterpolatedFrameCount() + 1;
                 InputCommon::fg_output_present(fgPresentQueue, false, fgFrameMultiplier);
             }
-            // ILION latency: the game's presents reach here, the FG output presents its generated frames itself
-            // (upstream dropped fgPresentIsCalled), so every present followed here is a real frame
-            ilionInterpolated = false;
         }
         else
         {
@@ -612,9 +602,6 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
             State::Instance().frameCount++;
     }
 
-    // ILION latency: a GPU timestamp after the frame's work and the time of the Present (DX12 only)
-    IlionLatency::BeforePresent(cq, ilionInterpolated, SyncInterval == 0 && (Flags & DXGI_PRESENT_ALLOW_TEARING) != 0);
-
     LOG_DEBUG("Calling original present");
 
     // swapchain present
@@ -622,30 +609,6 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
         presentResult = pSwapChain->Present(SyncInterval, Flags);
     else
         presentResult = ((IDXGISwapChain1*) pSwapChain)->Present1(SyncInterval, Flags, pPresentParameters);
-
-    if (cq != nullptr)
-        IlionLatency::AfterPresent(pSwapChain, presentResult);
-
-    // ILION latency regulator: holds the game here until the GPU is close enough behind (DX12 only, no FG, no bridge).
-    // While the overlay shows ILION's latency it also measures the GPU queue, with the regulator off too (no wait then)
-    const bool regulatorMeasures = IlionLatency::Enabled();
-    if (IlionRegulator::CurrentLevel() != IlionRegulator::Off || regulatorMeasures)
-    {
-        if (cq == nullptr)
-            IlionRegulator::Skip(isD3D11 ? IlionRegulator::Status::NotSupported : IlionRegulator::Status::NoFrames);
-        else if (State::Instance().swapchainInteropApi != SwapchainInteropApi::None ||
-                 IdentifyGpu::getPrimaryGpu().dxgiIsDxvk)
-            IlionRegulator::Skip(IlionRegulator::Status::NotSupported);
-        else if ((fg != nullptr && fg->IsActive() && !fg->IsPaused()) ||
-                 (fg == nullptr && State::Instance().activeFgOutput != FGOutput::NoFG) ||
-                 (State::Instance().DlssgDetectedInterpolationCount() > 0 &&
-                  GetTickCount64() - State::Instance().dlssgFgLastEvaluateTick < 500))
-            IlionRegulator::Skip(IlionRegulator::Status::FrameGeneration); // ILION 1.5: the game's DLSSG too
-        else if (InputCommon::low_latency_on())
-            IlionRegulator::Skip(IlionRegulator::Status::LowLatency); // ILION 1.5: one wait per frame, not two
-        else if (willPresent)
-            IlionRegulator::AfterPresent(cq, regulatorMeasures);
-    }
 
     DeferredRelease::Process();
 
@@ -1035,9 +998,7 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::Present(UINT SyncInterval, UIN
         result = LocalPresent(_real, SyncInterval, Flags, nullptr, _device, _handle, _uwp, isCurrent);
 
         // When Reflex can't be used to limit, sleep in present
-        // DXVK's DXGI presents through Vulkan where the limiter already sleeps. ILION: the wrapped presents are counted
-        // to measure the multiplier the game's DLSSG applies (IlionDynamicMfg); its target cap is not held here
-        IlionDynamicMfg::NoteWrappedPresent();
+        // DXVK's DXGI presents through Vulkan where the limiter already sleeps
         if (isCurrent && !State::Instance().reflexLimitsFps && State::Instance().activeFgOutput == FGOutput::NoFG &&
             !IdentifyGpu::getPrimaryGpu().dxgiIsDxvk && !InputCommon::can_limit_fps())
             FrameLimit::sleep(false);
@@ -1356,9 +1317,7 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::Present1(UINT SyncInterval, UI
         result = LocalPresent(_real1, SyncInterval, Flags, pPresentParameters, _device, _handle, _uwp, isCurrent);
 
         // When Reflex can't be used to limit, sleep in present
-        // DXVK's DXGI presents through Vulkan where the limiter already sleeps. ILION: the wrapped presents are counted
-        // to measure the multiplier the game's DLSSG applies (IlionDynamicMfg); its target cap is not held here
-        IlionDynamicMfg::NoteWrappedPresent();
+        // DXVK's DXGI presents through Vulkan where the limiter already sleeps
         if (isCurrent && !State::Instance().reflexLimitsFps && State::Instance().activeFgOutput == FGOutput::NoFG &&
             !IdentifyGpu::getPrimaryGpu().dxgiIsDxvk && !InputCommon::can_limit_fps())
             FrameLimit::sleep(false);

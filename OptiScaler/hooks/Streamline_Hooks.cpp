@@ -1,6 +1,5 @@
 #include <pch.h>
-#include <inputs/FG/VkwDx12_Inputs.h>
-#include <with_dx12/vk_xefg_diagnostics.h>
+#include <with_dx12/EvoVkBridge.h>
 
 #include "Streamline_Hooks.h"
 #include <misc/renegado/SafeStart.h>
@@ -15,7 +14,6 @@
 #include <framegen/xefg/XeFG_Dx12.h>
 #include <proxies/KernelBase_Proxy.h>
 #include <imgui/ImGuiNotify.hpp>
-#include <misc/IlionDynamicMfg.h>
 
 #include <json.hpp>
 #include <sl1_reflex.h>
@@ -146,49 +144,47 @@ static void ReportHudlessToOptiFG(const sl::ResourceTag& tag, sl::CommandBuffer*
         config->FGHUDFix.value_or_default() || !config->IsFGEnabled())
         return;
 
-    if (api == sl::RenderAPI::eVulkan)
-    {
-        if (!VkwDx12Inputs::Active() || tag.resource->type != sl::ResourceType::eTex2d ||
-            (tag.extent && (tag.extent.left || tag.extent.top)))
-            return;
-
-        VkwDx12Resource input {};
-        input.type = FG_ResourceType::HudlessColor;
-        input.image = reinterpret_cast<VkImage>(tag.resource->native);
-        input.view = reinterpret_cast<VkImageView>(tag.resource->view);
-        input.format = static_cast<VkFormat>(tag.resource->nativeFormat);
-        input.layout = static_cast<VkImageLayout>(tag.resource->state);
-        input.imageWidth = tag.resource->width;
-        input.imageHeight = tag.resource->height;
-        input.width = tag.extent ? tag.extent.width : input.imageWidth;
-        input.height = tag.extent ? tag.extent.height : input.imageHeight;
-
-        if (cmdBuffer == nullptr || tag.lifecycle == sl::eValidUntilPresent)
-        {
-            input.validity = FG_ResourceValidity::UntilPresent;
-            VkwDx12Inputs::HoldHudless(input);
-        }
-        else if (hudlessEvalIndex >= 0 && (frameId == 0 || frameId == hudlessEvalFrame))
-        {
-            input.cmdBuffer = (VkCommandBuffer) cmdBuffer;
-            input.validity = FG_ResourceValidity::ValidNow;
-            input.frameIndex = hudlessEvalIndex;
-            VkwDx12Inputs::SetResource(input);
-        }
-        return;
-    }
-
-    if (api != sl::RenderAPI::eD3D12)
+    const bool vulkan = api == sl::RenderAPI::eVulkan;
+    if (!vulkan && api != sl::RenderAPI::eD3D12)
         return;
 
     auto fg = state.currentFG;
-    if (fg == nullptr)
+    if (fg == nullptr || (vulkan && EvoVkBridge::Current() == nullptr))
         return;
 
     if (hudlessEvalIndex < 0 || (frameId != 0 && frameId != hudlessEvalFrame))
     {
         LOG_DEBUG("EVOLUTION-593: the game's HUD-less image of frame {} came with frame {} upscaled, not used", frameId,
                   hudlessEvalFrame.load());
+        return;
+    }
+
+    if (vulkan)
+    {
+        // The bridge copies the whole image
+        if (tag.extent && (tag.extent.left != 0 || tag.extent.top != 0))
+            return;
+
+        const auto& given = *tag.resource;
+        VkFGResource image {};
+        image.type = FG_ResourceType::HudlessColor;
+        image.image = (VkImage) given.native;
+        image.view = (VkImageView) given.view;
+        image.format = (VkFormat) given.nativeFormat;
+        image.layout = (VkImageLayout) given.state;
+        image.imageWidth = given.width;
+        image.imageHeight = given.height;
+        image.width = tag.extent ? tag.extent.width : given.width;
+        image.height = tag.extent ? tag.extent.height : given.height;
+        image.cmdBuffer = (VkCommandBuffer) cmdBuffer;
+        image.validity = cmdBuffer == nullptr || tag.lifecycle == sl::eValidUntilPresent ? FG_ResourceValidity::UntilPresent
+                                                                                         : FG_ResourceValidity::ValidNow;
+        image.frameIndex = hudlessEvalIndex;
+
+        static std::atomic<bool> toldVulkan { false };
+        if (state.currentVkFG->SetResource(&image) && !toldVulkan.exchange(true))
+            LOG_INFO("EVOLUTION-593: the game gives its HUD-less image, {}x{} format {}", image.imageWidth, image.imageHeight,
+                     (int) image.format);
         return;
     }
 
@@ -701,10 +697,7 @@ sl::Result StreamlineHooks::hkslSetTag(const sl::ViewportHandle& viewport, const
              tags[i].type == sl::kBufferTypeMotionVectors || tags[i].type == sl::kBufferTypeUIColorAndAlpha ||
              tags[i].type == sl::kBufferTypeBidirectionalDistortionField))
         {
-            if (VkwDx12Inputs::Active())
-                State::Instance().slFGInputs.reportVulkanResource(tags[i], (VkCommandBuffer) cmdBuffer, 0);
-            else
-                State::Instance().slFGInputs.reportResource(tags[i], cmdBuffer, 0);
+            State::Instance().slFGInputs.reportResource(tags[i], cmdBuffer, 0);
         }
         else if (State::Instance().activeFgInput == FGInput::NvngxFG)
         {
@@ -789,10 +782,7 @@ sl::Result StreamlineHooks::hkslSetTagForFrame(const sl::FrameToken& frame, cons
              resources[i].type == sl::kBufferTypeMotionVectors || resources[i].type == sl::kBufferTypeUIColorAndAlpha ||
              resources[i].type == sl::kBufferTypeBidirectionalDistortionField))
         {
-            if (VkwDx12Inputs::Active())
-                State::Instance().slFGInputs.reportVulkanResource(resources[i], (VkCommandBuffer) cmdBuffer, (uint32_t) frame);
-            else
-                State::Instance().slFGInputs.reportResource(resources[i], cmdBuffer, (uint32_t) frame);
+            State::Instance().slFGInputs.reportResource(resources[i], cmdBuffer, (uint32_t) frame);
         }
         else if (State::Instance().activeFgInput == FGInput::NvngxFG)
         {
@@ -809,11 +799,6 @@ sl::Result StreamlineHooks::hkslEvaluateFeature(sl::Feature feature, const sl::F
                                                 sl::CommandBuffer* cmdBuffer)
 {
     LOG_DEBUG("frameIndex: {}", static_cast<uint32_t>(frame));
-
-    // ILION Dynamic for the game's DLSSG: a count its controller changed is sent here, on the game's thread before
-    // Streamline runs anything, never from inside the NGX DLSSG evaluation. The same for a change made in the menu
-    IlionDynamicMfg::ApplyPendingExternalCount();
-    applyRequestedDlssgOptions("slEvaluateFeature");
 
     // D3D11 resources aren't supported, same as the tag hooks
     if (State::Instance().activeFgInput == FGInput::DLSSG && numInputs > 0 && inputs != nullptr &&
@@ -833,10 +818,7 @@ sl::Result StreamlineHooks::hkslEvaluateFeature(sl::Feature feature, const sl::F
                     tag->type == sl::kBufferTypeMotionVectors || tag->type == sl::kBufferTypeUIColorAndAlpha ||
                     tag->type == sl::kBufferTypeBidirectionalDistortionField)
                 {
-                    if (VkwDx12Inputs::Active())
-                        State::Instance().slFGInputs.reportVulkanResource(*tag, (VkCommandBuffer) cmdBuffer, (uint32_t) frame);
-                    else
-                        State::Instance().slFGInputs.reportResource(*tag, cmdBuffer, (uint32_t) frame);
+                    State::Instance().slFGInputs.reportResource(*tag, cmdBuffer, (uint32_t) frame);
                 }
             }
         }
@@ -1488,10 +1470,6 @@ bool StreamlineHooks::hklocal_dlssg_slOnPluginLoad(sl::param::IParameters* param
 sl::Result StreamlineHooks::hkslSetConstants(const sl::Constants& values, const sl::FrameToken& frame,
                                              const sl::ViewportHandle& viewport)
 {
-    // ILION Dynamic for the game's DLSSG: as in hkslEvaluateFeature, once per game frame and outside NGX
-    IlionDynamicMfg::ApplyPendingExternalCount();
-    applyRequestedDlssgOptions("slSetConstants");
-
     std::scoped_lock lock(setConstantsMutex);
     LOG_TRACE("called with frameIndex: {}, viewport: {}", (unsigned int) frame, (unsigned int) viewport);
 
@@ -1627,24 +1605,14 @@ sl::Result StreamlineHooks::hkslDLSSGSetOptions(const sl::ViewportHandle& viewpo
             }
         }
 
-        // Won't take effect with Dynamic. ILION: read once (a copy), the menu may empty the setting meanwhile and a
-        // value() of the empty optional would throw on the game's thread
-        if (const std::optional<int> overrideSet = Config::Instance()->FGDLSSGOverrideInterpolationCount;
-            overrideSet.has_value())
+        // Won't take effect with Dynamic
+        if (Config::Instance()->FGDLSSGOverrideInterpolationCount.has_value())
         {
-            auto overrideCount = *overrideSet;
+            auto overrideCount = Config::Instance()->FGDLSSGOverrideInterpolationCount.value();
             if (overrideCount != 0)
                 newOptions.numFramesToGenerate = overrideCount;
             else if (!enableDynamicMode)
                 newOptions.mode = sl::DLSSGMode::eOff;
-        }
-
-        // ILION Dynamic for the game's DLSSG: a fixed mode with the count ILION's controller chose, never the
-        // backend's eDynamic (its own controller would answer ILION's cap by raising the multiplier)
-        if (IlionDynamicMfg::IlionDrivesExternal() && newOptions.mode != sl::DLSSGMode::eOff)
-        {
-            newOptions.mode = sl::DLSSGMode::eOn;
-            newOptions.numFramesToGenerate = IlionDynamicMfg::IlionExternalCount();
         }
     }
 
@@ -1695,17 +1663,12 @@ sl::Result StreamlineHooks::hkslDLSSGGetState(const sl::ViewportHandle& viewport
         }
 
         State::Instance().dlssgGameDMFGSupported = newState.bIsDynamicMFGSupported == sl::eTrue;
-        State::Instance().dlssgFramesActuallyPresented = newState.numFramesActuallyPresented;
     }
     else
     {
         result = o_slDLSSGGetState(viewport, state, options);
         State::Instance().dlssgGameDMFGSupported = state.bIsDynamicMFGSupported == sl::eTrue;
-        State::Instance().dlssgFramesActuallyPresented = state.numFramesActuallyPresented;
     }
-
-    if (result == sl::Result::eOk)
-        State::Instance().dlssgFramesPresentedTick = GetTickCount64();
 
     if (!State::Instance().dlssgGameDMFGSupported)
     {
@@ -2030,9 +1993,6 @@ sl::Result StreamlineHooks::hkslPCLSetMarker(sl::PCLMarker marker, const sl::Fra
     if (o_slPCLSetMarker == nullptr)
         return sl::Result::eErrorFeatureMissing;
 
-    // ILION: a menu change of the game's DLSSG options, from the game's simulation thread (never a present marker)
-    if (marker == sl::PCLMarker::eSimulationStart)
-        applyRequestedDlssgOptions("PCL simulation start");
     // Indiana Jones sends a nullptr on startup :)
     const void* volatile framePtr = &frame;
     if (framePtr == nullptr)
@@ -2254,27 +2214,6 @@ void StreamlineHooks::updateForceReflex()
     }
 }
 
-void StreamlineHooks::requestDlssgOptionsUpdate(const char* reason)
-{
-    dlssgOptionsReason.store(reason);
-    if (!dlssgOptionsRequested.exchange(true))
-        LOG_INFO("EVOLUTION-593: game DLSSG options asked by the menu ({}), sent from the game's thread", reason);
-}
-
-void StreamlineHooks::applyRequestedDlssgOptions(const char* where)
-{
-    if (!dlssgOptionsRequested.load() || !dlssgOptionsRequested.exchange(false))
-        return;
-
-    const char* reason = dlssgOptionsReason.load();
-    updateDlssgOptions();
-    LOG_INFO("EVOLUTION-593: game DLSSG options sent from {} ({}): mode {}, override count {}", where,
-             reason != nullptr ? reason : "-", magic_enum::enum_name(State::Instance().dlssgLastSetMode),
-             Config::Instance()->FGDLSSGOverrideInterpolationCount.value_or(-1) >= 0
-                 ? std::to_string(Config::Instance()->FGDLSSGOverrideInterpolationCount.value_or(-1))
-                 : std::string("game's"));
-}
-
 void StreamlineHooks::updateDlssgOptions()
 {
     if (o_slDLSSGSetOptions)
@@ -2461,8 +2400,6 @@ void StreamlineHooks::hookInterposer(HMODULE slInterposer)
                 KernelBaseProxy::GetProcAddress_()(slInterposer, "slGetFeatureVersion"));
             o_slGetFeatureFunction = reinterpret_cast<decltype(&slGetFeatureFunction)>(
                 KernelBaseProxy::GetProcAddress_()(slInterposer, "slGetFeatureFunction"));
-            // ILION (dashdogy aeb1f29): never resolved before, so the hook below was never attached and a game that
-            // loads DLSS-G itself got eErrorFeatureFailedToLoad with the DLSSG input (Doom: The Dark Ages)
             o_slSetFeatureLoaded = reinterpret_cast<decltype(&slSetFeatureLoaded)>(
                 KernelBaseProxy::GetProcAddress_()(slInterposer, "slSetFeatureLoaded"));
             o_slAllocateResources = reinterpret_cast<decltype(&slAllocateResources)>(

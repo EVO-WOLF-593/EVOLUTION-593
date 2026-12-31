@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="ReleaseDebug|x64">
@@ -59,22 +59,21 @@
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup>
-    <!-- Headers of the official NVIDIA DLSS SDK. They are not part of this repository: see README.md. -->
     <NvidiaDlssSdkInclude Condition="'$(NvidiaDlssSdkInclude)'==''">$(SolutionDir)external\nvidia_dlss_sdk\include</NvidiaDlssSdkInclude>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <IncludePath>$(ProjectDir);$(ProjectDir)include\;$(SolutionDir)external\vulkan\include;$(NvidiaDlssSdkInclude);$(SolutionDir)external\xess\inc\xess;$(SolutionDir)external\xess\inc\xell;$(SolutionDir)external\xess\inc\xess_fg;$(SolutionDir)external\FidelityFX-SDK\ffx-api\include\ffx_api;$(SolutionDir)external\simpleini;$(SolutionDir)external\unordered_dense\include;$(SolutionDir)external\spdlog\include;$(SolutionDir)external\freetype;$(SolutionDir)external\streamline;$(SolutionDir)external\streamline1;$(SolutionDir)external\nvapi;$(SolutionDir)external\nlohmann;$(SolutionDir)external\fakenvapi;$(SolutionDir)external\magic_enum\include\magic_enum;$(SolutionDir)external\AntiLag2-SDK;$(SolutionDir)external\latencyflex;$(IncludePath)</IncludePath>
-    <LibraryPath>$(ProjectDir)library\fsr2;$(ProjectDir)library\fsr2_212;$(ProjectDir)library\fsr31;$(ProjectDir)library\vulkan;$(ProjectDir)library\detours;$(SolutionDir)external\xess\lib;$(SolutionDir)external\freetype;$(LibraryPath)</LibraryPath>
+    <LibraryPath>$(ProjectDir)library\fsr2;$(ProjectDir)library\fsr2_212;$(ProjectDir)library\fsr31;$(ProjectDir)library\vulkan;$(ProjectDir)library\d3dx;$(ProjectDir)library\detours;$(SolutionDir)external\xess\lib;$(SolutionDir)external\freetype;$(LibraryPath)</LibraryPath>
     <IntDir>.\x64\Debug\</IntDir>
     <TargetExt>.dll</TargetExt>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <IncludePath>$(ProjectDir);$(ProjectDir)include\;$(SolutionDir)external\vulkan\include;$(NvidiaDlssSdkInclude);$(SolutionDir)external\xess\inc\xess;$(SolutionDir)external\xess\inc\xell;$(SolutionDir)external\xess\inc\xess_fg;$(SolutionDir)external\FidelityFX-SDK\ffx-api\include\ffx_api;$(SolutionDir)external\simpleini;$(SolutionDir)external\unordered_dense\include;$(SolutionDir)external\spdlog\include;$(SolutionDir)external\freetype;$(SolutionDir)external\streamline;$(SolutionDir)external\streamline1;$(SolutionDir)external\nvapi;$(SolutionDir)external\nlohmann;$(SolutionDir)external\fakenvapi;$(SolutionDir)external\magic_enum\include\magic_enum;$(SolutionDir)external\AntiLag2-SDK;$(SolutionDir)external\latencyflex;$(IncludePath)</IncludePath>
-    <LibraryPath>$(ProjectDir)library\fsr2;$(ProjectDir)library\fsr2_212;$(ProjectDir)library\fsr31;$(ProjectDir)library\vulkan;$(ProjectDir)library\detours;$(SolutionDir)external\xess\lib;$(SolutionDir)external\freetype;$(LibraryPath)</LibraryPath>
+    <LibraryPath>$(ProjectDir)library\fsr2;$(ProjectDir)library\fsr2_212;$(ProjectDir)library\fsr31;$(ProjectDir)library\vulkan;$(ProjectDir)library\d3dx;$(ProjectDir)library\detours;$(SolutionDir)external\xess\lib;$(SolutionDir)external\freetype;$(LibraryPath)</LibraryPath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseDebug|x64'">
     <IncludePath>$(ProjectDir);$(ProjectDir)include\;$(SolutionDir)external\vulkan\include;$(NvidiaDlssSdkInclude);$(SolutionDir)external\xess\inc\xess;$(SolutionDir)external\xess\inc\xell;$(SolutionDir)external\xess\inc\xess_fg;$(SolutionDir)external\FidelityFX-SDK\ffx-api\include\ffx_api;$(SolutionDir)external\simpleini;$(SolutionDir)external\unordered_dense\include;$(SolutionDir)external\spdlog\include;$(SolutionDir)external\freetype;$(SolutionDir)external\streamline;$(SolutionDir)external\streamline1;$(SolutionDir)external\nvapi;$(SolutionDir)external\nlohmann;$(SolutionDir)external\fakenvapi;$(SolutionDir)external\magic_enum\include\magic_enum;$(SolutionDir)external\AntiLag2-SDK;$(SolutionDir)external\latencyflex;$(IncludePath)</IncludePath>
-    <LibraryPath>$(ProjectDir)library\fsr2;$(ProjectDir)library\fsr2_212;$(ProjectDir)library\fsr31;$(ProjectDir)library\vulkan;$(ProjectDir)library\detours;$(SolutionDir)external\xess\lib;$(SolutionDir)external\freetype;$(LibraryPath)</LibraryPath>
+    <LibraryPath>$(ProjectDir)library\fsr2;$(ProjectDir)library\fsr2_212;$(ProjectDir)library\fsr31;$(ProjectDir)library\vulkan;$(ProjectDir)library\d3dx;$(ProjectDir)library\detours;$(SolutionDir)external\xess\lib;$(SolutionDir)external\freetype;$(LibraryPath)</LibraryPath>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
@@ -93,7 +92,7 @@
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <EnableUAC>false</EnableUAC>
-      <AdditionalDependencies>bcrypt.lib;psapi.lib;winhttp.lib;WindowsApp.lib;Dbghelp.lib;dxgi.lib;d3d11.lib;d3d12.lib;vulkan-1.lib;dxguid.lib;freetype.lib;ffx_fsr2_api_x64d.lib;ffx_fsr2_api_dx11_x64d.lib;ffx_fsr2_api_dx12_x64d.lib;ffx_fsr2_api_vk_x64d.lib;ffx_fsr2_212_api_dx12_x64d.lib;ffx_fsr2_212_api_vk_x64d.lib;ffx_fsr2_212_api_x64d.lib;d3dcompiler.lib;ffx_backend_dx11_x64d.lib;ffx_fsr3_x64d.lib;ffx_fsr3upscaler_x64d.lib;ffx_opticalflow_x64d.lib;ffx_frameinterpolation_x64d.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>winhttp.lib;WindowsApp.lib;Dbghelp.lib;dxgi.lib;d3d11.lib;d3d12.lib;vulkan-1.lib;dxguid.lib;freetype.lib;ffx_fsr2_api_x64d.lib;ffx_fsr2_api_dx11_x64d.lib;ffx_fsr2_api_dx12_x64d.lib;ffx_fsr2_api_vk_x64d.lib;ffx_fsr2_212_api_dx12_x64d.lib;ffx_fsr2_212_api_vk_x64d.lib;ffx_fsr2_212_api_x64d.lib;d3dcompiler.lib;ffx_backend_dx11_x64d.lib;ffx_fsr3_x64d.lib;ffx_fsr3upscaler_x64d.lib;ffx_opticalflow_x64d.lib;ffx_frameinterpolation_x64d.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <ModuleDefinitionFile>Source.def</ModuleDefinitionFile>
       <DelayLoadDLLs>vulkan-1.dll;dxgi.dll;d3d12.dll;D3DCOMPILER_47.dll</DelayLoadDLLs>
       <StackReserveSize>
@@ -130,7 +129,7 @@
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>false</GenerateDebugInformation>
       <EnableUAC>false</EnableUAC>
-      <AdditionalDependencies>bcrypt.lib;psapi.lib;winhttp.lib;WindowsApp.lib;Dbghelp.lib;dxgi.lib;d3d11.lib;d3d12.lib;vulkan-1.lib;dxguid.lib;freetype.lib;ffx_fsr2_api_x64.lib;ffx_fsr2_api_dx11_x64.lib;ffx_fsr2_api_dx12_x64.lib;ffx_fsr2_api_vk_x64.lib;ffx_fsr2_212_api_dx12_x64.lib;ffx_fsr2_212_api_vk_x64.lib;ffx_fsr2_212_api_x64.lib;d3dcompiler.lib;ffx_backend_dx11_x64.lib;ffx_fsr3_x64.lib;ffx_frameinterpolation_x64.lib;ffx_fsr3upscaler_x64.lib;ffx_opticalflow_x64.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>winhttp.lib;WindowsApp.lib;Dbghelp.lib;dxgi.lib;d3d11.lib;d3d12.lib;vulkan-1.lib;dxguid.lib;freetype.lib;ffx_fsr2_api_x64.lib;ffx_fsr2_api_dx11_x64.lib;ffx_fsr2_api_dx12_x64.lib;ffx_fsr2_api_vk_x64.lib;ffx_fsr2_212_api_dx12_x64.lib;ffx_fsr2_212_api_vk_x64.lib;ffx_fsr2_212_api_x64.lib;d3dcompiler.lib;ffx_backend_dx11_x64.lib;ffx_fsr3_x64.lib;ffx_frameinterpolation_x64.lib;ffx_fsr3upscaler_x64.lib;ffx_opticalflow_x64.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <ModuleDefinitionFile>Source.def</ModuleDefinitionFile>
       <DelayLoadDLLs>vulkan-1.dll;dxgi.dll;d3d12.dll;D3DCOMPILER_47.dll</DelayLoadDLLs>
       <AdditionalOptions>/ignore:4099</AdditionalOptions>
@@ -138,8 +137,6 @@
     <PostBuildEvent>
       <Command>md $(SolutionDir)x64\Release\a\
 move $(SolutionDir)x64\Release\$(TargetFileName) $(SolutionDir)x64\Release\a\
-copy $(SolutionDir)OptiScaler.ini $(SolutionDir)x64\Release\a\ /Y
-if /I not "$(BundleVendorBinaries)"=="true" goto :skipVendorBinaries
 md $(SolutionDir)x64\Release\a\Licenses
 del /Q $(SolutionDir)x64\Release\a\Licenses\*.*
 copy $(SolutionDir)external\xess\LICENSE.txt $(SolutionDir)x64\Release\a\Licenses\XeSS_LICENSE.txt /Y
@@ -153,11 +150,12 @@ copy $(SolutionDir)external\FidelityFX-SDK-v2\Kits\FidelityFX\signedbin\amd_fide
 copy $(SolutionDir)external\FidelityFX-SDK-v2\Kits\FidelityFX\signedbin\amd_fidelityfx_upscaler_vk.dll $(SolutionDir)x64\Release\a\OptiScaler\ /Y
 copy $(SolutionDir)external\FidelityFX-SDK-v2\Kits\FidelityFX\signedbin\amd_fidelityfx_framegeneration_vk.dll $(SolutionDir)x64\Release\a\OptiScaler\ /Y
 copy $(SolutionDir)external\FidelityFX-SDK-v2\docs\license.md $(SolutionDir)x64\Release\a\Licenses\FidelityFX_v2_LICENSE.md /Y
-if not exist "$(SolutionDir)external\directx_agility_sdk\lib\D3D12Core.dll" goto :skipVendorBinaries
+copy $(SolutionDir)OptiScaler.ini $(SolutionDir)x64\Release\a\ /Y
+copy $(SolutionDir)setup_windows.bat $(SolutionDir)x64\Release\a\ /Y
+copy $(SolutionDir)setup_linux.sh $(SolutionDir)x64\Release\a\ /Y
 md $(SolutionDir)x64\Release\a\OptiScaler\D3D12_OptiScaler\
-copy "$(SolutionDir)external\directx_agility_sdk\lib\*.dll" $(SolutionDir)x64\Release\a\OptiScaler\D3D12_OptiScaler\ /Y
+if exist "$(SolutionDir)external\directx_agility_sdk\lib\D3D12Core.dll" copy "$(SolutionDir)external\directx_agility_sdk\lib\*.dll" $(SolutionDir)x64\Release\a\OptiScaler\D3D12_OptiScaler\ /Y
 copy "$(SolutionDir)external\directx_agility_sdk\LICENSE.txt" $(SolutionDir)x64\Release\a\Licenses\DirectX_LICENSE.txt /Y
-:skipVendorBinaries
 copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y</Command>
     </PostBuildEvent>
     <PreBuildEvent>
@@ -184,7 +182,7 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <EnableUAC>false</EnableUAC>
-      <AdditionalDependencies>bcrypt.lib;psapi.lib;winhttp.lib;WindowsApp.lib;Dbghelp.lib;dxgi.lib;d3d11.lib;d3d12.lib;vulkan-1.lib;dxguid.lib;freetype.lib;ffx_fsr2_api_x64.lib;ffx_fsr2_api_dx11_x64.lib;ffx_fsr2_api_dx12_x64.lib;ffx_fsr2_api_vk_x64.lib;ffx_fsr2_212_api_dx12_x64.lib;ffx_fsr2_212_api_vk_x64.lib;ffx_fsr2_212_api_x64.lib;d3dcompiler.lib;ffx_backend_dx11_x64.lib;ffx_fsr3_x64.lib;ffx_frameinterpolation_x64.lib;ffx_fsr3upscaler_x64.lib;ffx_opticalflow_x64.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>winhttp.lib;WindowsApp.lib;Dbghelp.lib;dxgi.lib;d3d11.lib;d3d12.lib;vulkan-1.lib;dxguid.lib;freetype.lib;ffx_fsr2_api_x64.lib;ffx_fsr2_api_dx11_x64.lib;ffx_fsr2_api_dx12_x64.lib;ffx_fsr2_api_vk_x64.lib;ffx_fsr2_212_api_dx12_x64.lib;ffx_fsr2_212_api_vk_x64.lib;ffx_fsr2_212_api_x64.lib;d3dcompiler.lib;ffx_backend_dx11_x64.lib;ffx_fsr3_x64.lib;ffx_frameinterpolation_x64.lib;ffx_fsr3upscaler_x64.lib;ffx_opticalflow_x64.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <ModuleDefinitionFile>Source.def</ModuleDefinitionFile>
       <DelayLoadDLLs>vulkan-1.dll;dxgi.dll;d3d12.dll;D3DCOMPILER_47.dll</DelayLoadDLLs>
       <AdditionalOptions>/ignore:4099</AdditionalOptions>
@@ -198,8 +196,6 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="framegen\nvngx\Nvngx_Combo.h" />
-    <ClInclude Include="plugins\PluginApi.h" />
-    <ClInclude Include="..\plugin_sdk\optiscaler_plugin.h" />
     <ClInclude Include="framegen\reprojection\swapchain\reprojectionSwapchain.h" />
     <ClInclude Include="fsr4\FSR4DriverProvider.h" />
     <ClInclude Include="fsr4\FSR4DriverProviderVk.h" />
@@ -245,6 +241,8 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="framegen\nvngx\IFGNvngx.h" />
     <ClInclude Include="shaders\hudless_compare_compute\precompile\HCC_Shader.h" />
     <ClInclude Include="shaders\hudless_compare_compute\precompile\HCC_Shader_Vk.h" />
+    <ClInclude Include="shaders\magnifier\precompile\Magnifier_Shader.h" />
+    <ClInclude Include="shaders\magnifier\precompile\Magnifier_Shader_Dx11.h" />
     <ClInclude Include="shaders\rcas\precompile\baba_neural_sharpen_Shader.h" />
     <ClInclude Include="shaders\rcas\precompile\baba_neural_sharpen_Shader_Dx11.h" />
     <ClInclude Include="shaders\rcas\precompile\baba_neural_sharpen_Shader_Vk.h" />
@@ -270,6 +268,8 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="shaders\resource_flip\precompiled\RF_Shader_Vk.h" />
     <ClInclude Include="shaders\ui_unblend\precompile\UiUnblend_Shader_Vk.h" />
     <ClInclude Include="shaders\ui_unblend\UiUnblend_Vk.h" />
+    <ClInclude Include="inputs\NVNGX_Compat.h" />
+    <ClInclude Include="inputs\NVNGX_Compat_Vk.h" />
     <ClInclude Include="inputs\FG\Streamline_Inputs_Sl1_Dx12.h" />
     <ClInclude Include="include\device_info\device_info.hpp" />
     <ClInclude Include="inputs\FG\Upscaler_Inputs_Dx11wDx12.h" />
@@ -284,6 +284,7 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="framegen\flipmeter\FlipMeterSwapChain.h" />
     <ClInclude Include="shaders\reproject\mouseInputs\RawInputHook.h" />
     <ClInclude Include="shaders\hud_copy\precompile\HudCopy_Shader_Vk.h" />
+    <ClInclude Include="shaders\magnifier\Magnifier_Dx11.h" />
     <ClInclude Include="menu\input\input_system.h" />
     <ClInclude Include="menu\input\input_system_internal.h" />
     <ClInclude Include="framegen\nvngx\Nvngx_FFX.h" />
@@ -305,14 +306,17 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="low_latency\low_latency_tech\low_latency_tech.h" />
     <ClInclude Include="nvapi\fakenvapi\nvapi_calls.h" />
     <ClInclude Include="proxies\Streamline_Proxy.h" />
-    <ClInclude Include="shaders\evo_smooth\EvoSmooth_Dx11.h" />
-    <ClInclude Include="shaders\evo_smooth\EvoSmooth_Dx12.h" />
-    <ClInclude Include="shaders\image_adjust\ImageAdjust_Common.h" />
-    <ClInclude Include="shaders\image_adjust\ImageAdjust_Dx11.h" />
-    <ClInclude Include="shaders\image_adjust\ImageAdjust_Dx12.h" />
-    <ClInclude Include="shaders\image_adjust\ImageAdjust_Vk.h" />
-    <ClInclude Include="shaders\image_adjust\precompile\ImageAdjust_Shader.h" />
-    <ClInclude Include="shaders\image_adjust\precompile\ImageAdjust_Shader_Vk.h" />
+    <ClInclude Include="shaders\magnifier\Magnifier_Common.h" />
+    <ClInclude Include="shaders\magnifier\Magnifier_Dx12.h" />
+    <ClInclude Include="shaders\menu_blur\MenuBlur_Common.h" />
+    <ClInclude Include="shaders\menu_blur\MenuBlur_Dx11.h" />
+    <ClInclude Include="shaders\menu_blur\MenuBlur_Dx12.h" />
+    <ClInclude Include="shaders\menu_blur\MenuBlur_Vk.h" />
+    <ClInclude Include="shaders\menu_blur\precompile\MenuBlur_Shader_Dx11.h" />
+    <ClInclude Include="shaders\menu_blur\precompile\MenuBlur_Shader_Vk.h" />
+    <ClInclude Include="shaders\menu_blur\precompile\MenuBlur_Shader.h" />
+    <ClInclude Include="shaders\magnifier\Magnifier_Vk.h" />
+    <ClInclude Include="shaders\magnifier\precompile\Magnifier_Shader_Vk.h" />
     <ClInclude Include="shaders\rcas\precompile\da_das_sharpen_Shader.h" />
     <ClInclude Include="shaders\rcas\precompile\da_das_sharpen_Shader_Dx11.h" />
     <ClInclude Include="shaders\rcas\precompile\da_das_sharpen_Shader_Vk.h" />
@@ -361,11 +365,6 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="shaders\format_transfer\precompile\FT_Shader.h" />
     <ClInclude Include="shaders\hud_copy\HudCopy_Common.h" />
     <ClInclude Include="shaders\hud_copy\HudCopy_Dx12.h" />
-    <ClInclude Include="shaders\evo_fg\EvoFg_Dx12.h" />
-    <ClInclude Include="shaders\evo_fg\EvoCapture_Dx12.h" />
-    <ClInclude Include="shaders\evo_fg\EvoScout_Dx12.h" />
-    <ClInclude Include="shaders\evo_fg\EvoFlow_Dx12.h" />
-    <ClInclude Include="shaders\evo_fg\precompile\EvoFg_Shader.h" />
     <ClInclude Include="shaders\hud_copy\precompile\HudCopy_Shader.h" />
     <ClInclude Include="shaders\output_scaling\fsr1\ffx_fsr1.h" />
     <ClInclude Include="shaders\output_scaling\fsr1\FSR_EASU_Shader_Vk.h" />
@@ -433,7 +432,6 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="hooks\Wintrust_Hooks.h" />
     <ClInclude Include="hudfix\Hudfix_Dx11.h" />
     <ClInclude Include="hudfix\Hudfix_Dx12.h" />
-    <ClInclude Include="hudfix\HudlessPick.h" />
     <ClInclude Include="hudfix\Hudfix_Vk.h" />
     <ClInclude Include="include\imgui\imgui_impl_dx11.h" />
     <ClInclude Include="include\imgui\imgui_impl_dx12.h" />
@@ -444,11 +442,8 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="inputs\FfxApiExe_Dx12.h" />
     <ClInclude Include="inputs\FG\FfxApi_Dx12_FG.h" />
     <ClInclude Include="inputs\FG\XeFG_Inputs_Dx12.h" />
-    <ClInclude Include="inputs\FG\Plugin_Inputs.h" />
     <ClInclude Include="inputs\FfxApi_Vk.h" />
     <ClInclude Include="inputs\FG\Upscaler_Inputs_Dx12.h" />
-    <ClInclude Include="inputs\NVNGX_Compat.h" />
-    <ClInclude Include="inputs\NVNGX_Compat_Vk.h" />
     <ClInclude Include="inputs\FG\Upscaler_Inputs.h" />
     <ClInclude Include="inputs\FG\Upscaler_Inputs_Vk.h" />
     <ClInclude Include="inputs\NVNGX_DLSS.h" />
@@ -549,6 +544,8 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="dllmain.h" />
     <ClInclude Include="menu\menu_dx_base.h" />
     <ClInclude Include="menu\menu_common.h" />
+    <ClInclude Include="plugins\PluginApi.h" />
+    <ClInclude Include="..\plugin_sdk\optiscaler_plugin.h" />
     <ClInclude Include="menu\menu_dx11.h" />
     <ClInclude Include="menu\menu_dx12.h" />
     <ClInclude Include="menu\menu_overlay_base.h" />
@@ -615,21 +612,6 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClCompile Include="framegen\dlssg\DLSSG_Dx12.cpp" />
     <ClCompile Include="framegen\dlssg\DLSSG_Vk.cpp" />
     <ClCompile Include="framegen\ffx\FSRFG_Dx12.cpp" />
-    <ClCompile Include="framegen\evoswapchain\FrameInterpolationSwapchainDX12.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="framegen\evoswapchain\FrameInterpolationSwapchainDX12_Helpers.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="framegen\evoswapchain\FrameInterpolationSwapchainDX12_UiComposition.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="framegen\evoswapchain\FrameInterpolationSwapchainDX12_DebugPacing.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="framegen\evoswapchain\EvoFfxDx12.cpp">
-      <PrecompiledHeader>NotUsing</PrecompiledHeader>
-    </ClCompile>
     <ClCompile Include="framegen\ffx\FSRFG_Vk.cpp" />
     <ClCompile Include="framegen\IFGFeature.cpp" />
     <ClCompile Include="framegen\IFGFeature_Dx12.cpp" />
@@ -662,6 +644,7 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClCompile Include="framegen\flipmeter\FlipMeterFG_Dx12.cpp" />
     <ClCompile Include="framegen\flipmeter\FlipMeterSwapChain.cpp" />
     <ClCompile Include="shaders\reproject\mouseInputs\RawInputHook.cpp" />
+    <ClCompile Include="shaders\magnifier\Magnifier_Dx11.cpp" />
     <ClCompile Include="menu\input\input_system.cpp" />
     <ClCompile Include="menu\input\input_system_cursor.cpp" />
     <ClCompile Include="menu\input\input_system_detours.cpp" />
@@ -674,14 +657,6 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClCompile Include="menu\input\input_system_windows_hooks.cpp" />
     <ClCompile Include="menu\input\input_system_xinput.cpp" />
     <ClCompile Include="misc\IdentifyGpu.cpp" />
-    <ClCompile Include="misc\IlionDynamicMfg.cpp" />
-    <ClCompile Include="misc\IlionReShade.cpp" />
-    <ClCompile Include="misc\IlionReShadeCatalog.cpp" />
-    <ClCompile Include="misc\renegado\ReShadeInstall.cpp" />
-    <ClCompile Include="misc\renegado\ReShadePresets.cpp" />
-    <ClCompile Include="misc\renegado\SafeStart.cpp" />
-    <ClCompile Include="misc\renegado\Solutions.cpp" />
-    <ClCompile Include="scanner\rtti.cpp" />
     <ClCompile Include="misc\CrashDumps.cpp" />
     <ClCompile Include="inputs\FSR2_Dx11.cpp" />
     <ClCompile Include="inputs\FSR2_Vk.cpp" />
@@ -699,11 +674,6 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClCompile Include="framegen\nvngx\Nvngx_FFX.cpp" />
     <ClCompile Include="framegen\nvngx\Nvngx_Custom.cpp" />
     <ClCompile Include="framegen\nvngx\Nvngx_Nukems.cpp" />
-    <ClCompile Include="framegen\nvngx\Nvngx_HelixSR.cpp" />
-    <ClCompile Include="framegen\nvngx\Nvngx_XeMfgXmx.cpp" />
-    <ClCompile Include="framegen\nvngx\Nvngx_ApexFg.cpp" />
-    <ClCompile Include="framegen\nvngx\Nvngx_FakeMichau.cpp" />
-    <ClCompile Include="plugins\PluginApi.cpp" />
     <ClCompile Include="framegen\nvngx\Nvngx_Arturs.cpp" />
     <ClCompile Include="NVNGX_Parameter.cpp" />
     <ClCompile Include="proxies\Nvngx_DllProxy.cpp" />
@@ -716,17 +686,13 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClCompile Include="shaders\depth_invert\DI_Dx12.cpp" />
     <ClCompile Include="shaders\hudless_compare_compute\HCC_Dx12.cpp" />
     <ClCompile Include="shaders\hud_copy\HudCopy_Dx12.cpp" />
-    <ClCompile Include="shaders\evo_fg\EvoFg_Dx12.cpp" />
-    <ClCompile Include="shaders\evo_fg\EvoCapture_Dx12.cpp" />
-    <ClCompile Include="shaders\evo_fg\EvoScout_Dx12.cpp" />
-    <ClCompile Include="shaders\evo_fg\EvoFlow_Dx12.cpp" />
     <ClCompile Include="shaders\depth_transfer\DT_Vk.cpp" />
-    <ClCompile Include="shaders\image_adjust\ImageAdjust_Common.cpp" />
-    <ClCompile Include="shaders\evo_smooth\EvoSmooth_Dx11.cpp" />
-    <ClCompile Include="shaders\evo_smooth\EvoSmooth_Dx12.cpp" />
-    <ClCompile Include="shaders\image_adjust\ImageAdjust_Dx11.cpp" />
-    <ClCompile Include="shaders\image_adjust\ImageAdjust_Dx12.cpp" />
-    <ClCompile Include="shaders\image_adjust\ImageAdjust_Vk.cpp" />
+    <ClCompile Include="shaders\magnifier\Magnifier_Common.cpp" />
+    <ClCompile Include="shaders\magnifier\Magnifier_Dx12.cpp" />
+    <ClCompile Include="shaders\menu_blur\MenuBlur_Dx11.cpp" />
+    <ClCompile Include="shaders\menu_blur\MenuBlur_Dx12.cpp" />
+    <ClCompile Include="shaders\menu_blur\MenuBlur_Vk.cpp" />
+    <ClCompile Include="shaders\magnifier\Magnifier_Vk.cpp" />
     <ClCompile Include="shaders\output_scaling\OS_Vk.cpp" />
     <ClCompile Include="shaders\rcas\RCAS_Common.cpp" />
     <ClCompile Include="shaders\rcas\RCAS_Vk.cpp" />
@@ -801,7 +767,6 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClCompile Include="inputs\FfxApiExe_Dx12.cpp" />
     <ClCompile Include="inputs\FG\FfxApi_Dx12_FG.cpp" />
     <ClCompile Include="inputs\FG\XeFG_Inputs_Dx12.cpp" />
-    <ClCompile Include="inputs\FG\Plugin_Inputs.cpp" />
     <ClCompile Include="inputs\FfxApi_Vk.cpp" />
     <ClCompile Include="inputs\FG\Upscaler_Inputs_Dx12.cpp" />
     <ClCompile Include="inputs\FG\Upscaler_Inputs.cpp" />
@@ -863,6 +828,7 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClCompile Include="hooks\D3D11_Hooks.cpp" />
     <ClCompile Include="hooks\Vulkan_Hooks.cpp" />
     <ClCompile Include="menu\menu_common.cpp" />
+    <ClCompile Include="plugins\PluginApi.cpp" />
     <ClCompile Include="menu\menu_dx_base.cpp" />
     <ClCompile Include="menu\menu_dx11.cpp" />
     <ClCompile Include="menu\menu_dx12.cpp" />
@@ -908,6 +874,7 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClCompile Include="upscalers\xess\XeSSFeature_Dx11on12.cpp" />
     <ClCompile Include="upscalers\xess\XeSSFeature_Dx12.cpp" />
     <ClInclude Include="upscalers\xess\XeSSFeature_Dx12.h" />
+    <ClCompile Include="scanner\rtti.cpp" />
     <ClCompile Include="scanner\scanner.cpp" />
     <ClCompile Include="shaders\bias\Bias_Dx11.cpp" />
     <ClCompile Include="shaders\auto_exposure\AE_Dx12.cpp" />
@@ -932,15 +899,119 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
   <ItemGroup>
     <None Include="Source.def" />
   </ItemGroup>
+  <!-- EVOLUTION-593 -->
   <ItemGroup>
-    <ClCompile Include="with_dx12\vk_with_dx12_sc.cpp" />
-    <ClCompile Include="inputs\FG\VkwDx12_Inputs.cpp" />
-    <ClCompile Include="inputs\FG\Upscaler_Inputs_VkwDx12.cpp" />
-    <ClInclude Include="with_dx12\vk_with_dx12_sc.h" />
-    <ClInclude Include="with_dx12\vk_with_dx12_device.h" />
-    <ClInclude Include="inputs\FG\VkwDx12_Inputs.h" />
-    <ClInclude Include="inputs\FG\VkwDx12_Resource.h" />
-    <ClInclude Include="inputs\FG\Upscaler_Inputs_VkwDx12.h" />
+    <ClCompile Include="menu\EvoPanel.cpp" />
+    <ClCompile Include="menu\mesa\EvoMesa.cpp" />
+    <ClCompile Include="menu\EvoReShadePanel.cpp" />
+    <ClCompile Include="misc\renegado\ReShadePresets.cpp" />
+    <ClCompile Include="misc\renegado\ReShadeInstall.cpp" />
+    <ClCompile Include="misc\EvoReShadeStore.cpp" />
+    <ClCompile Include="misc\EvoReShade.cpp" />
+    <ClCompile Include="with_dx12\EvoVkBridge.cpp" />
+    <ClInclude Include="with_dx12\EvoVkBridge.h" />
+    <ClCompile Include="menu\EvoNeural.cpp" />
+    <ClInclude Include="menu\EvoPanel.h" />
+    <ClInclude Include="misc\renegado\ReShadePresets.h" />
+    <ClInclude Include="misc\renegado\ReShadeInstall.h" />
+    <ClInclude Include="misc\EvoReShadeStore.h" />
+    <ClInclude Include="misc\EvoReShade.h" />
+    <ClInclude Include="misc\EvoCarga.h" />
+    <ClInclude Include="dlssnr\nvidia\NrConstants.h" />
+    <ClCompile Include="dlssnr\nvidia\NrNvidia.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClInclude Include="dlssnr\nvidia\NrNvidia.h" />
+    <ClCompile Include="dlssnr\nvidia\NrNvidiaBridge.cpp" />
+    <ClCompile Include="dlssnr\amd\EvoNrAmd.cpp" />
+    <ClInclude Include="dlssnr\amd\EvoNrAmd.h" />
+    <ClInclude Include="dlssnr\nvidia\NrNvidiaBridge.h" />
+    <ClInclude Include="dlssnr\nvidia\NrReuseConstants.h" />
+    <ClInclude Include="dlssnr\nvidia\NrReuseShader.h" />
+    <ClInclude Include="dlssnr\nvidia\NrShader.h" />
+    <ClInclude Include="dlssnr\nvidia\NrStabShader.h" />
+    <ClInclude Include="framegen\evoswapchain\EvoContestar.h" />
+    <ClCompile Include="framegen\evoswapchain\EvoFfxDx12.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClInclude Include="framegen\evoswapchain\EvoNames.h" />
+    <ClInclude Include="framegen\evoswapchain\EvoSwapchain.h" />
+    <ClInclude Include="framegen\evoswapchain\EvoTarget.h" />
+    <ClCompile Include="framegen\evoswapchain\FrameInterpolationSwapchainDX12.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClInclude Include="framegen\evoswapchain\FrameInterpolationSwapchainDX12.h" />
+    <ClCompile Include="framegen\evoswapchain\FrameInterpolationSwapchainDX12_DebugPacing.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClInclude Include="framegen\evoswapchain\FrameInterpolationSwapchainDX12_DebugPacing.h" />
+    <ClCompile Include="framegen\evoswapchain\FrameInterpolationSwapchainDX12_Helpers.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClInclude Include="framegen\evoswapchain\FrameInterpolationSwapchainDX12_Helpers.h" />
+    <ClCompile Include="framegen\evoswapchain\FrameInterpolationSwapchainDX12_UiComposition.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClInclude Include="framegen\evoswapchain\FrameInterpolationSwapchainDX12_UiComposition.h" />
+    <ClInclude Include="framegen\evoswapchain\FrameInterpolationSwapchainDebugPacingPS.h" />
+    <ClInclude Include="framegen\evoswapchain\FrameInterpolationSwapchainDebugPacingVS.h" />
+    <ClInclude Include="framegen\evoswapchain\FrameInterpolationSwapchainUiCompositionPS.h" />
+    <ClInclude Include="framegen\evoswapchain\FrameInterpolationSwapchainUiCompositionPremulPS.h" />
+    <ClInclude Include="framegen\evoswapchain\FrameInterpolationSwapchainUiCompositionPremulVS.h" />
+    <ClInclude Include="framegen\evoswapchain\FrameInterpolationSwapchainUiCompositionVS.h" />
+    <ClInclude Include="framegen\evoswapchain\antilag2\ffx_antilag2_dx12.h" />
+    <ClInclude Include="hooks\DriverEntries.h" />
+    <ClInclude Include="hooks\EvoInnerSwapchain.h" />
+    <ClInclude Include="hooks\EvoSteamOverlay.h" />
+    <ClInclude Include="hudfix\HudlessPick.h" />
+    <ClInclude Include="inputs\FG\PluginOutput.h" />
+    <ClCompile Include="inputs\FG\Plugin_Inputs.cpp" />
+    <ClInclude Include="inputs\FG\Plugin_Inputs.h" />
+    <ClInclude Include="misc\EvoFluidez.h" />
+    <ClInclude Include="misc\EvoParones.h" />
+    <ClInclude Include="misc\EvoPaths.h" />
+    <ClInclude Include="misc\renegado\AjustesAparte.h" />
+    <ClInclude Include="misc\renegado\EscribirAparte.h" />
+    <ClInclude Include="misc\renegado\Pausas.h" />
+    <ClInclude Include="misc\renegado\PausasPaso.h" />
+    <ClInclude Include="misc\renegado\ReShadePreset.h" />
+    <ClInclude Include="misc\renegado\ReShadeZip.h" />
+    <ClCompile Include="misc\renegado\SafeStart.cpp" />
+    <ClInclude Include="misc\renegado\SafeStart.h" />
+    <ClInclude Include="misc\renegado\SafeStartLogic.h" />
+    <ClCompile Include="misc\renegado\Solutions.cpp" />
+    <ClInclude Include="misc\renegado\Solutions.h" />
+    <ClInclude Include="misc\renegado\UndoFile.h" />
+    <ClInclude Include="misc\renegado\stb_image.h" />
+    <ClCompile Include="shaders\evo_fg\EvoCapture_Dx12.cpp" />
+    <ClInclude Include="shaders\evo_fg\EvoCapture_Dx12.h" />
+    <ClCompile Include="shaders\evo_fg\EvoFg_Dx12.cpp" />
+    <ClInclude Include="shaders\evo_fg\EvoFg_Dx12.h" />
+    <ClCompile Include="shaders\evo_fg\EvoFlow_Dx12.cpp" />
+    <ClInclude Include="shaders\evo_fg\EvoFlow_Dx12.h" />
+    <ClInclude Include="shaders\evo_fg\EvoMatch_Dx12.h" />
+    <ClCompile Include="shaders\evo_fg\EvoNet_Dx12.cpp" />
+    <ClInclude Include="shaders\evo_fg\EvoNet_Dx12.h" />
+    <ClCompile Include="shaders\evo_fg\EvoScout_Dx12.cpp" />
+    <ClInclude Include="shaders\evo_fg\EvoScout_Dx12.h" />
+    <ClInclude Include="shaders\evo_fg\precompile\EvoClean_Shader.h" />
+    <ClInclude Include="shaders\evo_fg\precompile\EvoFg_Shader.h" />
+    <ClInclude Include="shaders\evo_fg\precompile\EvoField_Shader.h" />
+    <ClInclude Include="shaders\evo_fg\precompile\EvoFlowDown_Shader.h" />
+    <ClInclude Include="shaders\evo_fg\precompile\EvoFlowLevel_Shader.h" />
+    <ClInclude Include="shaders\evo_fg\precompile\EvoHudAmong_Shader.h" />
+    <ClInclude Include="shaders\evo_fg\precompile\EvoHudPool_Shader.h" />
+    <ClInclude Include="shaders\evo_fg\precompile\EvoHudZone_Shader.h" />
+    <ClInclude Include="shaders\evo_fg\precompile\EvoMend_Shader.h" />
+    <ClInclude Include="shaders\evo_fg\precompile\EvoNet_Shader.h" />
+    <ClInclude Include="shaders\evo_fg\precompile\EvoNet_Weights.h" />
+    <ClInclude Include="shaders\evo_fg\precompile\EvoShadeSolve_Shader.h" />
+    <ClInclude Include="shaders\evo_fg\precompile\EvoShadeSum_Shader.h" />
+    <ClCompile Include="shaders\evo_smooth\EvoSmooth_Dx11.cpp" />
+    <ClInclude Include="shaders\evo_smooth\EvoSmooth_Dx11.h" />
+    <ClCompile Include="shaders\evo_smooth\EvoSmooth_Dx12.cpp" />
+    <ClInclude Include="shaders\evo_smooth\EvoSmooth_Dx12.h" />
+    <ClInclude Include="shaders\evo_smooth\precompile\EvoSmooth_Shader.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
@@ -948,7 +1019,4 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
   <Target Name="CheckNvidiaDlssSdk" BeforeTargets="PrepareForBuild">
     <Error Condition="!Exists('$(NvidiaDlssSdkInclude)\nvsdk_ngx.h')" Text="The NVIDIA DLSS SDK headers were not found in '$(NvidiaDlssSdkInclude)'. They are not part of this repository. Copy the include folder of https://github.com/NVIDIA/DLSS at tag v310.1.0 there, or set NvidiaDlssSdkInclude to where it is. See README.md." />
   </Target>
-<ItemGroup><ClCompile Include="dlssnr/nvidia/NrNvidia.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile><ClCompile Include="dlssnr/nvidia/NrNvidiaBridge.cpp" /></ItemGroup><ItemGroup><ClCompile Include="dlssnr/mochi/MochiProvider.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><ExceptionHandling>Sync</ExceptionHandling></ClCompile></ItemGroup><ItemGroup></ItemGroup>
-  <ItemGroup>
-  </ItemGroup>
 </Project>

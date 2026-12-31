@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <Filter Include="Header Files">
@@ -563,10 +563,25 @@
     <ClInclude Include="framegen\xefg\XeFG_DynamicMFG.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="hooks\Ntdll_Hooks.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="proxies\XeFG_Proxy.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="proxies\XeLL_Proxy.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\hudless_compare\HC_Common.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\hudless_compare\HC_Dx12.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\hudless_compare\precompile\hudless_compare_PShader.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\hudless_compare\precompile\hudless_compare_VShader.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="inputs\FG\FfxApi_Dx12_FG.h">
@@ -574,9 +589,6 @@
     </ClInclude>
     <ClInclude Include="inputs\FG\XeFG_Inputs_Dx12.h">
       <Filter>Header Files</Filter>
-    <ClInclude Include="inputs\FG\Plugin_Inputs.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     </ClInclude>
     <ClInclude Include="fsr4\FSR4DriverProviderDx12.h">
       <Filter>Header Files</Filter>
@@ -615,6 +627,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="include\spdlog_sink\debug_sink.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="hooks\Ntdll_Hooks.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="proxies\Ntdll_Proxy.h">
@@ -887,6 +902,9 @@
     <ClInclude Include="framegen\dlssg\DLSSG_Vk.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="shaders\hud_copy\precompile\HudCopy_Shader.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="hooks\Hook_Utils.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -1019,6 +1037,42 @@
     <ClInclude Include="with_dx12\with_dx12.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="shaders\magnifier\Magnifier_Common.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\magnifier\Magnifier_Dx12.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\menu_blur\MenuBlur_Common.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\menu_blur\MenuBlur_Dx11.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\menu_blur\MenuBlur_Dx12.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\menu_blur\MenuBlur_Vk.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\menu_blur\precompile\MenuBlur_Shader_Dx11.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\menu_blur\precompile\MenuBlur_Shader_Vk.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\menu_blur\precompile\MenuBlur_Shader.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="low_latency\input\input_uell.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="with_dx12\dx11_with_dx12.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="with_dx12\with_dx12.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="with_dx12\dx11_with_dx12_sc.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -1058,6 +1112,9 @@
     <ClInclude Include="shaders\Shader_Dx11.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="shaders\magnifier\Magnifier_Dx11.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="gpu_time\GpuTime_Dx12.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -1065,6 +1122,12 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="gpu_time\GpuTime_Vk.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\magnifier\Magnifier_Vk.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\magnifier\precompile\Magnifier_Shader_Vk.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="framegen\flipmeter\FlipMeterFG_Dx12.h">
@@ -1143,6 +1206,12 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="shaders\hudless_compare_compute\precompile\HCC_Shader.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\magnifier\precompile\Magnifier_Shader_Dx11.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="shaders\magnifier\precompile\Magnifier_Shader.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="shaders\reproject\precompile\reproject_latch_Shader.h">
@@ -1495,9 +1564,6 @@
     </ClCompile>
     <ClCompile Include="inputs\FG\XeFG_Inputs_Dx12.cpp">
       <Filter>Source Files</Filter>
-    <ClCompile Include="inputs\FG\Plugin_Inputs.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     </ClCompile>
     <ClCompile Include="fsr4\FSR4DriverProviderDx12.cpp">
       <Filter>Source Files</Filter>
@@ -1784,6 +1850,30 @@
     <ClCompile Include="inputs\FG\Upscaler_Inputs_Dx11wDx12.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="low_latency\input\input_uell.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="with_dx12\dx11_with_dx12.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="with_dx12\with_dx12.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="shaders\magnifier\Magnifier_Dx12.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="shaders\menu_blur\MenuBlur_Dx11.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="shaders\menu_blur\MenuBlur_Dx12.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="shaders\menu_blur\MenuBlur_Vk.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="shaders\magnifier\Magnifier_Common.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="framegen\nvngx\Nvngx_FFX.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -1791,9 +1881,6 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="framegen\nvngx\Nvngx_Nukems.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="framegen\nvngx\Nvngx_HelixSR.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="proxies\Nvngx_DllProxy.cpp">
@@ -1814,6 +1901,9 @@
     <ClCompile Include="shaders\Shader_Dx11.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="shaders\magnifier\Magnifier_Dx11.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="gpu_time\GpuTime_Dx12.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -1824,6 +1914,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="upscalers\IFeature_Vk.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="shaders\magnifier\Magnifier_Vk.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="framegen\flipmeter\FlipMeterFG_Dx12.cpp">
@@ -1873,17 +1966,5 @@
     <None Include="Source.def">
       <Filter>Source Files</Filter>
     </None>
-  </ItemGroup>
-  <ItemGroup>
-    <ClCompile Include="with_dx12\vk_with_dx12_sc.cpp"><Filter>Source Files</Filter></ClCompile>
-    <ClCompile Include="inputs\FG\VkwDx12_Inputs.cpp"><Filter>Source Files</Filter></ClCompile>
-    <ClCompile Include="inputs\FG\Upscaler_Inputs_VkwDx12.cpp"><Filter>Source Files</Filter></ClCompile>
-    <ClInclude Include="with_dx12\vk_with_dx12_sc.h"><Filter>Header Files</Filter></ClInclude>
-    <ClInclude Include="with_dx12\vk_with_dx12_device.h"><Filter>Header Files</Filter></ClInclude>
-    <ClInclude Include="inputs\FG\VkwDx12_Inputs.h"><Filter>Header Files</Filter></ClInclude>
-    <ClInclude Include="inputs\FG\VkwDx12_Resource.h"><Filter>Header Files</Filter></ClInclude>
-    <ClInclude Include="inputs\FG\Upscaler_Inputs_VkwDx12.h"><Filter>Header Files</Filter></ClInclude>
-  </ItemGroup>
-<ItemGroup><Filter Include="Neural Rendering" /></ItemGroup><ItemGroup></ItemGroup>  <ItemGroup>
   </ItemGroup>
 </Project>

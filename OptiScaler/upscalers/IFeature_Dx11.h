@@ -5,7 +5,7 @@
 #include <shaders/rcas/RCAS_Dx11.h>
 #include <shaders/output_scaling/OS_Dx11.h>
 #include <shaders/bias/Bias_Dx11.h>
-#include <shaders/image_adjust/ImageAdjust_Dx11.h>
+#include <shaders/magnifier/Magnifier_Dx11.h>
 #include <shaders/resource_copy/RC_Dx11.h>
 #include <gpu_time/GpuTime_Dx11.h>
 
@@ -32,7 +32,7 @@ class IFeature_Dx11 : public virtual IFeature
     std::unique_ptr<OS_Dx11> OutputScaler = nullptr;
     std::unique_ptr<RCAS_Dx11> RCAS = nullptr;
     std::unique_ptr<Bias_Dx11> Bias = nullptr;
-    std::unique_ptr<ImageAdjust_Dx11> ImageAdjust = nullptr; // ILION graphics enhancements
+    std::unique_ptr<Magnifier_Dx11> Magnifier = nullptr;
 
     std::unique_ptr<GpuTime_Dx11> UpscalerTime = nullptr;
 

@@ -4,12 +4,10 @@
 #include "misc/Quirks.h"
 #include "misc/SkipSpoof.h"
 #include "framegen/IFGFeature_Dx12.h"
-#include <framegen/xefg/XeFG_PresentTelemetry.h>
 #include "framegen/IFGFeature_Vk.h"
 #include <inputs/FG/Streamline_Inputs.h>
 #include <inputs/FG/Streamline_Inputs_Sl1_Dx12.h>
 
-#include <atomic>
 #include <menu/PresentRateMeter.h>
 #include <chrono>
 #include <set>
@@ -91,10 +89,6 @@ enum class FGNvngxReplacement : uint32_t
     Arturs,
     FFX,
     Combo,
-    HelixSR, // ILION dev.51-exp2: NVIDIA FG Lite, HelixSR 2.0.0's frame generation (framegen/nvngx/Nvngx_HelixSR.h)
-    XeMfgXmx, // ILION v1.4.0: realdody's XeMFG XMX, XeSS frame generation up to 6X (Nvngx_XeMfgXmx.h)
-    ApexFg,   // ILION v1.4.1.1: Apex Neural Rendering FG (ANR FG), neural frame generation up to 6X (Nvngx_ApexFg.h)
-    FakeMichauXeFG, // ILION v1.4.1.2: FakeMichau's DLSSG-XeFG, XeSS frame generation up to 6X (Nvngx_FakeMichau.h)
     Custom, // State::fgNvngxCustom folder in custom
 };
 
@@ -136,7 +130,7 @@ enum class SwapchainInteropApi : uint32_t
 {
     None,
     Dx11wDx12,
-    VkwDx12, // Experimental Vulkan presentation through the existing XeFG_Dx12 backend
+    VulkanwDx12, // EVOLUTION-593: with_dx12/EvoVkBridge.h
 };
 
 enum class ColorTransfer : uint32_t
@@ -248,6 +242,7 @@ class State
     Sl1_Inputs_Dx12 s_sl1FGInputs {};
 
     // OptiFG
+    bool fgOnlyGenerated = false;
     bool fgHudlessCompare = false;
     bool fgChanged = false;
     bool scChanged = false;
@@ -310,12 +305,6 @@ class State
     bool reflexLimitsFps = false;
     bool reflexShowWarning = false;
     bool rtssReflexInjection = false;
-
-    // ILION: the .asi plugins OptiScaler loaded from its plugins folder (full paths), for the FG diagnosis screen.
-    // Late loading writes from another thread: read and write under loadedAsiMutex
-    std::mutex loadedAsiMutex;
-    std::vector<std::wstring> loadedAsiPaths;
-    bool fakenvapiReloadLowLatency = false;
     UINT64 reflexFrameId = 0;
     UINT64 frameCount = 0;
     bool vkAntiLagSupported = false;
@@ -355,14 +344,6 @@ class State
 
     bool dlssgGameDMFGSupported = false;
     sl::DLSSGMode dlssgLastSetMode = sl::DLSSGMode::eOff;
-    // ILION: real frames the game's DLSSG evaluated and the tick of the last call. Streamline evaluates once per
-    // generated frame (DLSSG.MultiFrameIndex 1..MultiFrameCount): only the first call of each real frame is counted
-    std::atomic<uint64_t> dlssgFgEvaluations { 0 };
-    std::atomic<uint64_t> dlssgFgLastEvaluateTick { 0 };
-    // ILION: Streamline's DLSSGState::numFramesActuallyPresented from the game's last slDLSSGGetState and its tick:
-    // frames presented since the game's previous slDLSSGGetState, the backend's own count, not a multiplier
-    std::atomic<uint32_t> dlssgFramesActuallyPresented { 0 };
-    std::atomic<uint64_t> dlssgFramesPresentedTick { 0 };
 
     // The game's DLSSG frame count from its DLSSG evaluates. It stops calling them in menus and loading screens,
     // so the count expires instead of staying at the last value
@@ -393,7 +374,6 @@ class State
     int dlssgInputGameInterpolationCount = 1;
 
     // DLSS
-    bool dlssExternalBackend = false;
     bool dlssPresetsOverriddenExternally = false;
     bool dlssPresetsOverridenByOpti = false;
     uint32_t dlssRenderPresetExternal = 0;
@@ -453,9 +433,6 @@ class State
 
     // Vulkan stuff
     bool vulkanCreatingSC = false;
-    // ILION dev.53: the Vulkan bridge (VkwDx12SC) is creating its D3D12 FG swapchain: XeFG's own chain gets this many
-    // back buffers (0 = untouched), see DxgiFactoryHooks::CreateSwapChainForHwnd
-    UINT vkwDx12FGBuffers = 0;
     // Per thread, it's only meant for the call chain of the thread creating the device
     // and overlapping ScopedCreatingD3DDevice from different threads could leave it stuck
     inline static thread_local bool creatingD3DDevice = false;
@@ -469,7 +446,6 @@ class State
     std::deque<double> frameTimes;
     std::vector<DetailedGpuTime> detailedGpuTimes;
     double lastFGFrameTime = 0.0;
-    XeFG_PresentTelemetry xefgPresentTelemetry;
     double presentFrameTime = 0.0;
     // Time the game's last present to the FG swapchain took, with the FPS limiter's sleep (V-Sync, a full queue)
     double lastFGPresentMs = 0.0;
@@ -482,6 +458,13 @@ class State
     flag_set<PostCode> postCodes;
 
     // Version check
+    std::mutex versionCheckMutex;
+    bool versionCheckInProgress = false;
+    bool versionCheckCompleted = false;
+    bool updateAvailable = false;
+    std::string latestVersionTag;
+    std::string latestVersionUrl;
+    std::string versionCheckError;
 
     // Swapchain info
     float screenWidth = 800.0;

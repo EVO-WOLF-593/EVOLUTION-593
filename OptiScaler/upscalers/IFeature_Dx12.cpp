@@ -336,7 +336,7 @@ bool IFeature_Dx12::Init(ID3D12Device* InDevice, ID3D12GraphicsCommandList* InCo
         // DLSS/DLSSD take the bias mask as is
         if (GetUpscalerType() != Upscaler::DLSS && GetUpscalerType() != Upscaler::DLSSD)
             Bias = std::make_unique<Bias_Dx12>("Bias", InDevice);
-        ImageAdjust = std::make_unique<ImageAdjust_Dx12>("Graphics", InDevice);
+        Magnifier = std::make_unique<Magnifier_Dx12>("Magnifier", InDevice);
 
         UpscalerTime = std::make_unique<GpuTime_Dx12>(InDevice);
     }
@@ -546,17 +546,19 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
               } });
     }
 
-    // ILION graphics enhancements: after the sharpening, before the magnifier; not added when neutral or off
-    if (ImageAdjust && ImageAdjust->IsInit() && ImageAdjust_Common::ShouldRun())
+    if (Magnifier->ShouldRun())
     {
         pipeline.push_back(
             { // Setup
               [&](ID3D12Resource* nextOutput) -> ID3D12Resource*
               {
-                  if (ImageAdjust->CreateBufferResource(Device, nextOutput, D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+                  // Same checks as Dispatch, a skipped pass must not take over the output
+                  if (paramMotion && paramOutput &&
+                      Magnifier->CreateBufferResource(Device, nextOutput, D3D12_RESOURCE_STATE_UNORDERED_ACCESS) &&
+                      Magnifier->CanRender())
                   {
-                      ImageAdjust->SetBufferState(InCommandList, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                      return ImageAdjust->Buffer();
+                      Magnifier->SetBufferState(InCommandList, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                      return Magnifier->Buffer();
                   }
 
                   return nullptr;
@@ -565,18 +567,12 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
               // Dispatch
               [&](ID3D12Resource* input, ID3D12Resource* output) -> bool
               {
-                  if (!ImageAdjust->CanRender())
+                  if (!Magnifier->CanRender() || !paramMotion || !paramOutput)
                       return true;
 
-                  ImageAdjust->SetBufferState(InCommandList, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                  Magnifier->SetBufferState(InCommandList, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
-                  // A failed pass switches the module off, the picture goes on unchanged next frame
-                  if (!ImageAdjust->Dispatch(InCommandList, input, output, IsHdr()))
-                  {
-                      Config::Instance()->GfxEnabled.set_volatile_value(false);
-                      return false;
-                  }
-                  return true;
+                  return Magnifier->Dispatch(InCommandList, input, output);
               } });
     }
 
@@ -764,11 +760,10 @@ void IFeature_Dx12::ReadDetailedGpuTimes(void* commandQueueVoid, std::vector<Det
     if (lastOutputScalingTime)
         detailedGpuTimes.emplace_back(DetailedGpuTime { OutputScaler->Name(), lastOutputScalingTime.value(), true });
 
-    if (ImageAdjust)
-    {
-        if (auto time = ImageAdjust->ReadGpuTime(commandQueue); time)
-            detailedGpuTimes.emplace_back(DetailedGpuTime { ImageAdjust->Name(), time.value(), false });
-    }
+    auto magnifierTime = Magnifier->ReadGpuTime(commandQueue);
+
+    if (magnifierTime)
+        detailedGpuTimes.emplace_back(DetailedGpuTime { Magnifier->Name(), magnifierTime.value(), false });
 }
 
 IFeature_Dx12::IFeature_Dx12(unsigned int InHandleId, NVSDK_NGX_Parameter* InParameters) {}

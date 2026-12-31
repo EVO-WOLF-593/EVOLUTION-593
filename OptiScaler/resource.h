@@ -23,10 +23,9 @@
 #define VER_HOTFIX_VERSION 0
 #define VER_BUILD_NUMBER 1
 
-// Version of this ILION build, the only place it is written: the menu title and the log take it from here
-#define ILION_VERSION_NUM 0, 1, 0, 0 // EVOLUTION-593 version (based on ILION 1.5.2)
-#define ILION_VERSION_STR "0.1.0"
-
+// EVOLUTION-593 version, the only place it is written
+#define EVO_VERSION_NUM 0, 2, 0, 0
+#define EVO_VERSION_STR "0.2.0"
 #define VER_DEV_RELEASE
 // #define VER_PRE_RELEASE
 

@@ -77,6 +77,11 @@ class DxgiProxy
     {
         return (PFN_CreateDxgiFactory2) KernelBaseProxy::GetProcAddress_()(_dll, "CreateDXGIFactory2");
     }
+    // EVOLUTION-593: what a game would get, with our hooks also when this dll is the game's dxgi.dll
+    static PFN_CreateDxgiFactory2 CreateDxgiFactory2_AsGame()
+    {
+        return HookModule() != nullptr ? CreateDxgiFactory2_ForHook() : nullptr;
+    }
     static PFN_DeclareAdepterRemovalSupport DeclareAdepterRemovalSupport_Hooked()
     {
         return (PFN_DeclareAdepterRemovalSupport) KernelBaseProxy::GetProcAddress_()(

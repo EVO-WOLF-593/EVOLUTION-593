@@ -62,7 +62,7 @@ class PresentRateMeter final
 
         // The timestamp is acquired before the lock. Concurrent callers
         // can reach the lock in a different order, keep the intervals non-negative.
-        nowMs = (std::max)(nowMs, _lastPresentMs);
+        nowMs = std::max(nowMs, _lastPresentMs);
 
         if (_lastPresentMs > 0.0)
         {

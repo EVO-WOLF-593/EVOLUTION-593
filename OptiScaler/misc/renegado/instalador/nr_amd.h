@@ -1,7 +1,7 @@
 #pragma once
-// EVOLUTION-593: Neural Rendering on Radeon. Puts Mochizuki (DLSSNR-AMD, MIT) in the game's EVOLUTION-593\NR folder.
-// The networks' weights are NVIDIA's: never in the package, made here from the user's own nvngx_dlssnr.dll. The same
-// steps as Mochizuki's own install.ps1, every result checked by its SHA-256
+// EVOLUTION-593: Neural Rendering on Radeon. Puts DLSSNR-AMD (mochizuki0323, MIT) in the game where its author does:
+// OptiScaler\plugins\dlssnr-amd.asi, dlssnr-amd\ and dlssnr-amd.ini. The networks' weights are NVIDIA's: never in the
+// package, made here from the user's own nvngx_dlssnr.dll. The same steps as its install.ps1, every result checked by SHA-256
 #include <windows.h>
 #include <bcrypt.h>
 #include <shlobj.h>
@@ -13,6 +13,9 @@
 #include <map>
 #include <string>
 #include <vector>
+#include "idioma.h"
+#include "juegos.h"
+#include "nucleo.h"
 #include "reconoce.h"
 
 namespace NrAmd
@@ -25,7 +28,18 @@ inline const char* kSmall = "CC_SMALL_FP8";
 inline const char* kSilverSha = "2b41c888cf4155b8958c665ba64018ab0bd25c85fc71a2b6db86d0d04d1f7fbd";
 inline const char* kSmallSha = "7e966e2639dbec6596aa0bac3b8761137d2c40ca8cb4aca30df7ca10043c6e33";
 
-inline fs::path Root(const fs::path& game) { return game / L"EVOLUTION-593" / L"NR" / L"Mochizuki"; }
+inline fs::path Data(const fs::path& game) { return game / L"dlssnr-amd"; }
+inline fs::path Plugin(const fs::path& game) { return game / L"OptiScaler" / L"plugins" / L"dlssnr-amd.asi"; }
+inline fs::path Aside(const fs::path& file) { return fs::path(file.wstring() + L".antes-evolution-593"); }
+// In Data, only when we made it. Someone who put DLSSNR-AMD there themselves gets theirs back on uninstall
+inline const wchar_t* kMark = L"evolution-593.txt";
+// Where version 0.1.0 of the mod had it, with a link in the game's folder
+inline fs::path Old(const fs::path& game) { return game / L"EVOLUTION-593" / L"NR"; }
+inline bool IsLink(const fs::path& folder)
+{
+    const DWORD a = GetFileAttributesW(folder.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT);
+}
 
 inline Bytes Load(const fs::path& file)
 {
@@ -208,26 +222,8 @@ inline int DllRank(const fs::path& dll)
 inline fs::path FindDll(const fs::path& game, const fs::path& beside)
 {
     std::vector<std::pair<fs::path, int>> places { { beside, 1 }, { game, 3 } };
-    wchar_t steam[MAX_PATH] {};
-    DWORD bytes = sizeof steam;
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", RRF_RT_REG_SZ, nullptr, steam, &bytes) == ERROR_SUCCESS)
-    {
-        places.emplace_back(fs::path(steam) / L"steamapps" / L"common", 5);
-        std::ifstream list(fs::path(steam) / L"steamapps" / L"libraryfolders.vdf");
-        for (std::string line; std::getline(list, line);)
-        {
-            const auto key = line.find("\"path\"");
-            if (key == std::string::npos)
-                continue;
-            const auto from = line.find('"', key + 6), to = line.rfind('"');
-            if (from == std::string::npos || to <= from)
-                continue;
-            std::string path = line.substr(from + 1, to - from - 1);
-            for (size_t p = 0; (p = path.find("\\\\", p)) != std::string::npos; p++)
-                path.erase(p, 1);
-            places.emplace_back(fs::path(std::u8string(path.begin(), path.end())) / L"steamapps" / L"common", 5);
-        }
-    }
+    for (const auto& library : Juegos::SteamLibraries())
+        places.emplace_back(library / L"common", 5);
     fs::path best;
     int rank = 0;
     for (const auto& [place, depth] : places)
@@ -259,16 +255,16 @@ inline fs::path PickDll()
     open.lpstrFilter = L"nvngx_dlssnr.dll\0nvngx_dlssnr*.dll\0";
     open.lpstrFile = path;
     open.nMaxFile = 32768;
-    open.lpstrTitle = L"Elige el archivo nvngx_dlssnr.dll";
+    open.lpstrTitle = Ren::T(L"Elige el archivo nvngx_dlssnr.dll", L"Choose the file nvngx_dlssnr.dll");
     open.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
     return GetOpenFileNameW(&open) ? fs::path(path) : fs::path();
 }
 
-inline bool Run(const fs::path& program, const std::vector<fs::path>& arguments)
+inline bool Run(const fs::path& program, const std::vector<std::wstring>& arguments)
 {
     std::wstring line = L"\"" + program.wstring() + L"\"";
     for (const auto& a : arguments)
-        line += L" \"" + a.wstring() + L"\"";
+        line += L" \"" + a + L"\"";
     STARTUPINFOW start { sizeof(start) };
     PROCESS_INFORMATION process {};
     if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &start, &process))
@@ -288,73 +284,66 @@ inline bool ModelIs(const fs::path& file, const std::string& sha)
     std::error_code ec;
     return fs::exists(file, ec) && Sha256(Load(file)) == sha;
 }
-inline bool HasBase(const fs::path& game) { return ModelIs(Root(game) / L"Modelos" / L"CC_SILVER_AARDWOLD.bin", kSilverSha); }
-inline bool HasFast(const fs::path& game) { return ModelIs(Root(game) / L"Modelos" / L"CC_SMALL_FP8.bin", kSmallSha); }
+// The user may have the weights already, from an earlier install
+inline fs::path Weights(const fs::path& game, const char* name, const std::string& sha)
+{
+    const std::string file = std::string(name) + ".bin";
+    for (const auto& place : { Data(game), Old(game) / L"Mochizuki" / L"Modelos" })
+        if (ModelIs(place / file, sha))
+            return place / file;
+    return {};
+}
+inline bool HasBase(const fs::path& game) { return !Weights(game, kSilver, kSilverSha).empty(); }
+inline bool HasFast(const fs::path& game) { return !Weights(game, kSmall, kSmallSha).empty(); }
 
-// source: the package's NR-AMD folder. dll may be empty when the models are already made. Returns what went wrong, "" fine
+inline std::string FirstWord(const fs::path& file)
+{
+    std::string word;
+    std::ifstream(file) >> word;
+    return word;
+}
+
+// Version 0.1.0's: the link first, it only points at the rest
+inline void RemoveOld(const fs::path& game)
+{
+    std::error_code ec;
+    if (!fs::is_directory(Old(game), ec))
+        return;
+    if (IsLink(Data(game)))
+    {
+        RemoveDirectoryW(Data(game).c_str());
+        fs::remove(game / L"dlssnr-amd.ini", ec);
+    }
+    fs::remove_all(Old(game), ec);
+}
+
+// source: the package's NR-AMD folder. dll may be empty when the weights are already made. Returns what went wrong, "" fine
 inline std::wstring Install(const fs::path& source, const fs::path& game, const fs::path& dll, int generation)
 {
     std::error_code ec;
-    std::string version;
-    std::ifstream(source / L"version.txt") >> version;
-    if (version.empty() || !fs::exists(source / L"dlssnr-amd.asi", ec))
-        return L"el paquete está incompleto: descomprímelo entero";
-    if (const auto space = fs::space(game, ec); !ec && space.available < 1500ull << 20)
-        return L"hace falta 1,5 GB libre en el disco del juego";
+    if (!fs::exists(source / L"dlssnr-amd.asi", ec) || !fs::is_directory(source / L"dlssnr-amd", ec))
+        return Ren::T(L"el paquete está incompleto: descomprímelo entero", L"the package is incomplete: extract all of it");
+    if (const auto space = fs::space(game, ec); !ec && space.available < 2000ull << 20)
+        return Ren::T(L"hacen falta 2 GB libres en el disco del juego", L"it needs 2 GB free on the game's disk");
 
-    const fs::path models = Root(game) / L"Modelos", work = Root(game) / L"trabajo";
-    fs::create_directories(models, ec);
-    if (!dll.empty())
+    // All of it is made apart; the game's folder only changes when everything is right
+    const fs::path fresh = game / L"dlssnr-amd.nuevo";
+    struct Cleaner
     {
-        fs::remove_all(work, ec);
-        fs::create_directories(work, ec);
-        const bool ran = Run(source / L"model-tools" / L"dlssnr_extract_model.exe", { dll, work });
-        const bool good = ran && ModelIs(work / L"CC_SILVER_AARDWOLD.bin", kSilverSha) &&
-                          (!fs::exists(work / L"CC_SMALL_FP8.bin", ec) || ModelIs(work / L"CC_SMALL_FP8.bin", kSmallSha));
-        if (good)
-            for (const char* name : { kSilver, kSmall })
-                if (const auto file = fs::path(std::string(name) + ".bin"); fs::exists(work / file, ec))
-                {
-                    fs::remove(models / file, ec);
-                    fs::rename(work / file, models / file, ec);
-                    if (ec)
-                        return L"no se pudo escribir en la carpeta del juego. Cierra el juego y vuelve a intentarlo";
-                }
-        fs::remove_all(work, ec);
-        if (!good)
-            return L"ese nvngx_dlssnr.dll no sirve: tiene que ser la versión 310.9.16 o la 310.8.0, sin modificar";
-    }
-    if (!HasBase(game))
-        return L"falta el archivo nvngx_dlssnr.dll";
+        fs::path folder;
+        ~Cleaner()
+        {
+            std::error_code gone;
+            fs::remove_all(folder, gone);
+        }
+    } cleaner { fresh };
+    fs::remove_all(fresh, ec);
+    fs::create_directories(fresh, ec);
+    const auto cannotWrite = [] { return std::wstring(Ren::T(L"no se pudo escribir en la carpeta del juego. Cierra el juego y vuelve a intentarlo", L"could not write in the game's folder. Close the game and try again")); };
+    const auto wentWrong = [] { return std::wstring(Ren::T(L"no salió bien la preparación de los datos: descomprime el paquete otra vez", L"preparing the data went wrong: extract the package again")); };
+    if (!fs::is_directory(fresh, ec))
+        return cannotWrite();
 
-    // The faster networks, for this card's generation
-    const std::string suffix = generation == 4 ? "_RDNA4.bin" : ".bin";
-    for (const char* name : { kSilver, kSmall })
-    {
-        if (name == kSmall && !HasFast(game))
-            continue;
-        const std::string fast = std::string(name) + "_OPTIMIZED";
-        const fs::path data = generation == 4 ? source / fast : source / fast / "rdna3";
-        std::string sha;
-        std::ifstream(data / (fast + ".bin.sha256")) >> sha;
-        const fs::path out = models / (fast + suffix);
-        if (ModelIs(out, sha))
-            continue;
-        const auto made = ApplyDelta(Load(models / (std::string(name) + ".bin")), Load(data / (fast + ".delta")));
-        if (sha.empty() || made.empty() || Sha256(made) != sha)
-            return L"no salió bien la preparación de los datos: descomprime el paquete otra vez";
-        fs::remove(out, ec);
-        if (!Save(out, made))
-            return L"no se pudo escribir en la carpeta del juego. Cierra el juego y vuelve a intentarlo";
-    }
-
-    // The program goes last: the mod only sees a version once dlssnr-amd.asi is there
-    const fs::path to = Root(game) / version;
-    fs::remove(to / L"dlssnr-amd.asi", ec);
-    if (ec)
-        return L"no se pudo escribir en la carpeta del juego. Cierra el juego y vuelve a intentarlo";
-    fs::remove_all(to, ec);
-    fs::create_directories(to / L"dlssnr-amd", ec);
     const auto optimized = [](const std::wstring& n) { return n.rfind(L"CC_", 0) == 0 && n.find(L"_OPTIMIZED") != std::wstring::npos; };
     const auto everything = fs::copy_options::recursive | fs::copy_options::overwrite_existing;
     for (const auto& entry : fs::directory_iterator(source / L"dlssnr-amd", ec))
@@ -363,30 +352,115 @@ inline std::wstring Install(const fs::path& source, const fs::path& game, const 
         // RDNA 3 uses the ones by level (..._OPTIMIZED-ultra), RDNA 4 the one without
         if (optimized(name) && (name.find(L"_OPTIMIZED-") != std::wstring::npos) != (generation == 3))
             continue;
-        fs::copy(entry.path(), to / L"dlssnr-amd" / name, everything, ec);
+        fs::copy(entry.path(), fresh / name, everything, ec);
         if (ec)
-            return L"no se pudieron copiar los archivos. Cierra el juego y vuelve a intentarlo";
+            return cannotWrite();
     }
-    fs::copy(source / L"Licencias", to / L"Licencias", everything, ec);
-    fs::copy_file(source / L"dlssnr-amd.ini", to / L"dlssnr-amd" / L"dlssnr-amd.default.ini", fs::copy_options::overwrite_existing, ec);
-    if (!ec)
-        fs::copy_file(source / L"dlssnr-amd.asi", to / L"dlssnr-amd.asi", fs::copy_options::overwrite_existing, ec);
-    return ec ? L"no se pudieron copiar los archivos. Cierra el juego y vuelve a intentarlo" : L"";
+    if (generation == 4)
+    {
+        std::vector<fs::path> others;
+        for (const auto& entry : fs::directory_iterator(fresh / L"aco" / L"rdna3", ec))
+            if (optimized(entry.path().filename().wstring()))
+                others.push_back(entry.path());
+        for (const auto& one : others)
+            fs::remove_all(one, ec);
+    }
+    fs::copy(source / L"Licencias", fresh / L"Licencias", everything, ec);
+
+    if (!dll.empty())
+    {
+        const bool ran = Run(source / L"model-tools" / L"dlssnr_extract_model.exe", { dll.wstring(), fresh.wstring() });
+        if (!ran || !ModelIs(fresh / L"CC_SILVER_AARDWOLD.bin", kSilverSha) ||
+            (fs::exists(fresh / L"CC_SMALL_FP8.bin", ec) && !ModelIs(fresh / L"CC_SMALL_FP8.bin", kSmallSha)))
+            return Ren::T(L"ese nvngx_dlssnr.dll no sirve: tiene que ser la versión 310.9.16 o la 310.8.0, sin modificar", L"that nvngx_dlssnr.dll is no good: it has to be version 310.9.16 or 310.8.0, unmodified");
+    }
+    for (const auto& [name, sha] : { std::pair { kSilver, kSilverSha }, std::pair { kSmall, kSmallSha } })
+        if (const auto file = fresh / (std::string(name) + ".bin"); !fs::exists(file, ec))
+            if (const auto had = Weights(game, name, sha); !had.empty())
+            {
+                fs::copy_file(had, file, ec);
+                if (ec)
+                    return cannotWrite();
+            }
+    if (!fs::exists(fresh / L"CC_SILVER_AARDWOLD.bin", ec))
+        return Ren::T(L"falta el archivo nvngx_dlssnr.dll", L"the file nvngx_dlssnr.dll is missing");
+
+    // The faster networks, for this card's generation
+    const bool quick = fs::exists(fresh / L"CC_SMALL_FP8.bin", ec);
+    for (const char* name : { kSilver, kSmall })
+    {
+        if (name == kSmall && !quick)
+            continue;
+        const std::string fast = std::string(name) + "_OPTIMIZED";
+        const fs::path data = generation == 4 ? source / fast : source / fast / "rdna3";
+        const auto sha = FirstWord(data / (fast + ".bin.sha256"));
+        const auto made = ApplyDelta(Load(fresh / (std::string(name) + ".bin")), Load(data / (fast + ".delta")));
+        if (sha.empty() || made.empty() || Sha256(made) != sha)
+            return wentWrong();
+        const fs::path out = fresh / (fast + (generation == 4 ? "_RDNA4.bin" : ".bin"));
+        if (!Save(out, made))
+            return cannotWrite();
+        if (generation != 3)
+            continue;
+        // RDNA 3's fastest levels keep part of the network in 4 bits
+        const fs::path tools = source / L"model-tools", tables = fresh / (fast + "-ultra");
+        const auto four = [&](const std::string& ending, bool sink)
+        {
+            const fs::path to = fresh / (fast + ending + ".bin");
+            std::vector<std::wstring> words { L"--network", fs::path(fast).wstring() };
+            if (sink)
+                words.push_back(L"--sink");
+            words.insert(words.end(), { out.wstring(), tables.wstring(), to.wstring() });
+            const auto right = FirstWord(tools / (fast + ending + ".bin.sha256"));
+            return !right.empty() && Run(tools / L"dlssnr-int4-weights.exe", words) && ModelIs(to, right);
+        };
+        if (!four("_INT4", false) || (name == kSmall && !four("_INT4_SINK", true)))
+            return wentWrong();
+    }
+
+    // Its settings: the ones already there when they are of an install of ours, else its author's with the best network
+    const fs::path to = Data(game), settings = game / L"dlssnr-amd.ini";
+    const bool ours = !IsLink(to) && fs::exists(to / kMark, ec);
+    fs::copy_file(source / L"dlssnr-amd.ini", fresh / L"dlssnr-amd.default.ini", fs::copy_options::overwrite_existing, ec);
+    if (ec || !Ren::SetIni(fresh / L"dlssnr-amd.default.ini", "Network", "Model", std::string(quick ? kSmall : kSilver) + "_OPTIMIZED"))
+        return cannotWrite();
+    std::ofstream(fresh / kMark) << "DLSSNR-AMD (mochizuki0323, MIT), puesto por EVOLUTION-593\n";
+
+    // Now the game's folder
+    if (IsLink(to))
+        RemoveOld(game);
+    if (ours)
+        fs::remove_all(to, ec);
+    else if (fs::exists(to, ec))
+        for (const auto& file : { to, settings, Plugin(game) })
+            if (fs::exists(file, ec) && !fs::exists(Aside(file), ec))
+                fs::rename(file, Aside(file), ec);
+    fs::rename(fresh, to, ec);
+    if (ec)
+        return cannotWrite();
+    if (!ours || !fs::exists(settings, ec))
+        fs::copy_file(to / L"dlssnr-amd.default.ini", settings, fs::copy_options::overwrite_existing, ec);
+    fs::create_directories(Plugin(game).parent_path(), ec);
+    fs::copy_file(source / L"dlssnr-amd.asi", Plugin(game), fs::copy_options::overwrite_existing, ec);
+    if (ec)
+        return cannotWrite();
+    RemoveOld(game);
+    return L"";
 }
 
-// Everything of it in the game's folder. The link <game>\dlssnr-amd is only taken away when it is a link, never a folder
+// Everything of it in the game's folder, and back what was there before
 inline void Uninstall(const fs::path& game)
 {
     std::error_code ec;
-    if (!fs::is_directory(Root(game), ec))
+    RemoveOld(game);
+    const auto data = Data(game);
+    if (IsLink(data) || !fs::exists(data / kMark, ec))
         return;
-    const fs::path link = game / L"dlssnr-amd";
-    if (const DWORD a = GetFileAttributesW(link.c_str()); a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT))
-        RemoveDirectoryW(link.c_str());
-    for (const wchar_t* name : { L"dlssnr-amd.ini", L"dlssnr-amd.log", L"dlssnr-amd-crash.dmp" })
-        fs::remove(game / name, ec);
-    fs::remove_all(Root(game), ec);
-    if (const auto nr = Root(game).parent_path(); fs::is_empty(nr, ec))
-        fs::remove(nr, ec);
+    fs::remove_all(data, ec);
+    for (const auto& file : { game / L"dlssnr-amd.ini", game / L"dlssnr-amd.ini.nuevo", game / L"dlssnr-amd.log", game / L"dlssnr-amd-crash.dmp", Plugin(game) })
+        fs::remove(file, ec);
+    for (const auto& file : { data, game / L"dlssnr-amd.ini", Plugin(game) })
+        if (fs::exists(Aside(file), ec))
+            fs::rename(Aside(file), file, ec);
 }
 } // namespace NrAmd

@@ -17,26 +17,6 @@ class Nvngx_DllProxy : public IFGNvngx
 
     virtual void LoadLibraries() = 0;
 
-    // ILION 1.5: the D3D12 entry points of ILION's DLSSG replacements (XeMFG XMX, DLSSG-XeFG, ANR FG, HelixSR), one place
-    // for the four. D3D12 only on purpose: they are DX12 replacements, ngx.LoadExports() would also load their Vulkan
-    // entry points and offer them to Vulkan games untested. Each caller checks which ones it requires
-    void LoadDx12Exports()
-    {
-        const auto get = [this](const char* name) { return (void*) GetProcAddress(ngx.dll, name); };
-        ngx.D3D12_Init = (PFN_D3D12_Init) get("NVSDK_NGX_D3D12_Init");
-        ngx.D3D12_Init_Ext = (PFN_D3D12_Init_Ext) get("NVSDK_NGX_D3D12_Init_Ext");
-        ngx.D3D12_Shutdown = (PFN_D3D12_Shutdown) get("NVSDK_NGX_D3D12_Shutdown");
-        ngx.D3D12_Shutdown1 = (PFN_D3D12_Shutdown1) get("NVSDK_NGX_D3D12_Shutdown1");
-        ngx.D3D12_GetScratchBufferSize = (PFN_D3D12_GetScratchBufferSize) get("NVSDK_NGX_D3D12_GetScratchBufferSize");
-        ngx.D3D12_CreateFeature = (PFN_D3D12_CreateFeature) get("NVSDK_NGX_D3D12_CreateFeature");
-        ngx.D3D12_ReleaseFeature = (PFN_D3D12_ReleaseFeature) get("NVSDK_NGX_D3D12_ReleaseFeature");
-        ngx.D3D12_GetFeatureRequirements =
-            (PFN_D3D12_GetFeatureRequirements) get("NVSDK_NGX_D3D12_GetFeatureRequirements");
-        ngx.D3D12_EvaluateFeature = (PFN_D3D12_EvaluateFeature) get("NVSDK_NGX_D3D12_EvaluateFeature");
-        ngx.D3D12_PopulateParameters_Impl =
-            (PFN_D3D12_PopulateParameters_Impl) get("NVSDK_NGX_D3D12_PopulateParameters_Impl");
-    }
-
     // Fills reportedMaxFakeFrames, reportedAvailable and antighostingVersion from PopulateParameters, D3D12's or else
     // Vulkan's
     void QueryReportedParameters();

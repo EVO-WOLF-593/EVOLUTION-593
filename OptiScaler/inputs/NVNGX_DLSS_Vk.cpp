@@ -1,5 +1,4 @@
 #include "pch.h"
-#include <inputs/FG/Upscaler_Inputs_VkwDx12.h>
 #include "Util.h"
 #include "Config.h"
 #include "resource.h"
@@ -971,16 +970,12 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
             frameCount = 1;
         }
         state.SetDlssgDetectedInterpolationCount(frameCount);
-        state.dlssgFgLastEvaluateTick = GetTickCount64(); // the menu tells by it that the game's own is generating
         evalWithoutFG = 0;
 
         // MFG can evaluate once per generated frame, only the first one is a new game frame
         uint32_t frameIndex = 1;
         if (InParameters != nullptr)
             InParameters->Get("DLSSG.MultiFrameIndex", &frameIndex);
-
-        if (frameIndex <= 1)
-            state.dlssgFgEvaluations++;
 
         if (state.activeFgInput == FGInput::NvngxFG && frameIndex <= 1)
             state.gameFrameRate.Present(Util::MillisecondsNow());
@@ -1055,11 +1050,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
         return NVSDK_NGX_Result_Success;
     }
 
-    if (UpscalerInputsVkwDx12::IsTheFrame(deviceContext))
-    {
-        state.currentFeature = deviceContext;
-        UpscalerInputsVkwDx12::UpscaleStart(InCmdList, InParameters, deviceContext);
-    }
+    state.currentFeature = deviceContext;
 
     UpscalerInputsVk::UpscaleStart(InCmdList, InParameters, deviceContext);
 
@@ -1071,13 +1062,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
     if (upscaleResult)
         UpscalerInputsVk::UpscaleEnd(InCmdList, output);
     else
-    {
         ImGui::InsertNotification({ ImGuiToastType::Error, 10000, "Upscaler failed to run!" });
-
-        // ILION: no silent fallback, the log says what was running and what replaces it
-        LOG_ERROR("Upscaler failed to run: {} (inited: {}), falling back to FSR 2.2.1", deviceContext->Name(),
-                  deviceContext->IsInited());
-    }
 
     const bool rayReconstruction = state.rrHandles.contains(handleId);
     const auto configuredBackend =

@@ -1,5 +1,5 @@
 #pragma once
-// EVOLUTION-593: what installing and uninstalling do with the files, free of anything Windows so it can be tested.
+// EVOLUTION-593: what installing and uninstalling do with the files.
 // It also understands an install of the earlier name, renegado: its list, its backups and its notes
 #include <algorithm>
 #include <cwctype>
@@ -9,6 +9,7 @@
 #include <map>
 #include <string>
 #include <vector>
+#include "idioma.h"
 
 namespace Ren
 {
@@ -26,6 +27,7 @@ inline const char* kManifest = "evolution-593-instalado.txt";
 inline const char* kBackup = ".antes-evolution-593";
 // The same, as renegado wrote them
 inline const char* kOldManifest = "renegado-instalado.txt";
+inline const char* kReShadeRemover = "DESINSTALAR-RESHADE.exe";
 inline const char* kOldBackup = ".antes-renegado";
 // The settings of MFG Unlocker, which finds depth and motion in the games without an upscaler. It leaves its notes beside
 inline const fs::path kFinderSettings = fs::path("MFG-Unlocker") / "RTX40MFG-UI.ini";
@@ -136,21 +138,30 @@ inline Report Install(const fs::path& source, const fs::path& game, const Identi
     std::error_code ec;
     if (!fs::exists(source / "OptiScaler.dll", ec) || !fs::exists(source / "OptiScaler.ini", ec))
     {
-        report.error = "Falta la carpeta 'EVOLUTION-593-archivos' junto al instalador (descomprime el paquete completo).";
+        report.error = T("Falta la carpeta EVOLUTION-593-archivos junto al instalador. Descomprime el paquete completo.",
+                         "The folder EVOLUTION-593-archivos is missing next to the installer. Extract the whole package.");
         return report;
     }
     if (!HasProgram(game))
     {
-        report.error = "En esa carpeta no hay ningun .exe. Elige la carpeta donde esta el programa del juego.";
+        report.error = T("En esa carpeta no hay ningún .exe. Elige la carpeta donde está el programa del juego.",
+                         "There is no .exe in that folder. Choose the one with the game's program.");
         return report;
     }
 
     Manifest manifest = ReadManifest(game);
-    const fs::path proxy = game / loader;
-    report.updated = fs::exists(proxy, ec) && identify(proxy) == Kind::Ours;
+    // The builds of before 0.2.0 went by OptiScaler's name alone: the list says they are ours
+    const auto isOurs = [&](const fs::path& name)
+    {
+        std::error_code error;
+        if (!fs::exists(game / name, error))
+            return false;
+        const Kind kind = identify(game / name);
+        return kind == Kind::Ours || (kind == Kind::OptiScaler && manifest.count(Key(name)) != 0);
+    };
+    report.updated = isOurs(loader);
     for (const char* name : kProxies)
-        if (fs::exists(game / name, ec) && identify(game / name) == Kind::Ours)
-            report.updated = true;
+        report.updated = report.updated || isOurs(name);
 
     // What the manifest says is written before each step, so a copy that stops half way can still be undone
     const auto note = [&](const fs::path& relative, char what)
@@ -160,7 +171,7 @@ inline Report Install(const fs::path& source, const fs::path& game, const Identi
     };
     const auto fail = [&](const std::string& what)
     {
-        report.error = "No se pudo escribir " + what + ". Cierra el juego y vuelve a intentarlo.";
+        report.error = T("No se pudo escribir ", "Could not write ") + what + T(". Cierra el juego y vuelve a intentarlo.", ". Close the game and try again.");
         return report;
     };
     const auto moveAside = [&](const fs::path& relative)
@@ -194,7 +205,7 @@ inline Report Install(const fs::path& source, const fs::path& game, const Identi
         fs::create_directories(to.parent_path(), error);
         // an earlier EVOLUTION-593 or renegado put there by hand: ours, there is nothing of the game's to keep
         if (fs::exists(to, error) && relative == fs::path(loader) && !manifest.count(Key(relative)) &&
-            identify(to) == Kind::Ours)
+            isOurs(relative))
         {
             if (!note(relative, 'N'))
                 return false;
@@ -219,7 +230,7 @@ inline Report Install(const fs::path& source, const fs::path& game, const Identi
     // Settings: those of an earlier EVOLUTION-593 or renegado are the user's and stay; anyone else's are put aside
     const fs::path ini = "OptiScaler.ini";
     report.keptSettings = report.updated && fs::exists(game / ini, ec);
-    if (!report.keptSettings && !put(source / ini, ini))
+    if (report.keptSettings ? !note(ini, 'N') : !put(source / ini, ini)) // on the list in both cases: uninstalling takes it away
         return fail("OptiScaler.ini");
 
     for (const char* folder : { "OptiScaler", "Licenses", "MFG-Unlocker" })
@@ -238,6 +249,17 @@ inline Report Install(const fs::path& source, const fs::path& game, const Identi
             if (!put(entry.path(), relative))
                 return fail(Key(relative));
         }
+    }
+
+    // Always ours, also when it was put there by hand: uninstalling takes it away
+    if (fs::exists(source / kReShadeRemover, ec))
+    {
+        manifest[kReShadeRemover] = 'N';
+        if (!WriteManifest(game, manifest))
+            return fail(kManifest);
+        fs::copy_file(source / kReShadeRemover, game / kReShadeRemover, fs::copy_options::overwrite_existing, ec);
+        if (ec)
+            return fail(kReShadeRemover);
     }
 
     // The loader goes last: the game only finds EVOLUTION-593 once the rest is in place
@@ -260,7 +282,8 @@ inline Report Uninstall(const fs::path& game)
     const Manifest manifest = ReadManifest(game);
     if (manifest.empty())
     {
-        report.error = "No encuentro la lista de instalacion (evolution-593-instalado.txt). No se toco nada.";
+        report.error = T("No encuentro la lista de instalación (evolution-593-instalado.txt). No se tocó nada.",
+                         "The list of what was installed (evolution-593-instalado.txt) is missing. Nothing was touched.");
         return report;
     }
 
@@ -287,7 +310,7 @@ inline Report Uninstall(const fs::path& game)
         }
         if (error)
         {
-            report.error = "No se pudo quitar " + key + ". Cierra el juego y vuelve a intentarlo.";
+            report.error = T("No se pudo quitar ", "Could not remove ") + key + T(". Cierra el juego y vuelve a intentarlo.", ". Close the game and try again.");
             return report;
         }
     }
