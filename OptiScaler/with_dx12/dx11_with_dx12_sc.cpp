@@ -13,6 +13,7 @@
 #include <hudfix/Hudfix_Dx11.h>
 #include <resource_tracking/ResTrack_dx11.h>
 #include <inputs/FG/Plugin_Inputs.h>
+#include <low_latency/input/input_common.h>
 #include <shaders/Shader_Common.h>
 
 #include <Util.h>
@@ -316,6 +317,16 @@ Dx11wDx12SC::Dx11wDx12SC(IDXGISwapChain* real, IDXGISwapChain4* fgSC, ID3D11Devi
     {
         _dx12Device = WithDx12::GetD3D12Device();
         _dx12CommandQueue = WithDx12::GetD3D12CommandQueue();
+
+        // It can be the frame generation's own queue, which goes with its swapchain while WithDx12 still hands it out:
+        // the next swapchain of the same window failed and the picture stayed frozen. Never released at exit
+        static ID3D12CommandQueue* kept = nullptr;
+        if (_dx12CommandQueue != nullptr && _dx12CommandQueue != kept)
+        {
+            _dx12CommandQueue->AddRef();
+            if (auto before = std::exchange(kept, _dx12CommandQueue); before != nullptr)
+                before->Release();
+        }
     }
     else
     {
@@ -459,6 +470,11 @@ ULONG STDMETHODCALLTYPE Dx11wDx12SC::Release()
             State::Instance().currentD3D11Device = nullptr;
 
         State::Instance().swapchainInteropApi = SwapchainInteropApi::None;
+
+        InputCommon::dx11_swapchain_released();
+
+        // The plugin FG input still works with this swapchain's queue
+        PluginInputs::Detach(OptiFgDetach_SwapchainReleased);
 
         auto fg = State::Instance().currentFG;
         if (fg != nullptr && fg->Mutex.getOwner() != 1 && fg->SwapchainContext() != nullptr)

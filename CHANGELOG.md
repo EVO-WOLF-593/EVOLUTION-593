@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.2.1
+
+- El menú ya no pierde las cintas, los botones y las perillas cuando el juego cambia de tamaño o pasa a pantalla completa (visto en Dark Souls III).
+- DirectX 11: el juego ya no se cierra si vuelve a crear su dispositivo gráfico con Reflex en marcha.
+- DirectX 11: la imagen ya no se queda congelada, ni el generador apagado, si el juego vuelve a crear su pantalla.
+
 ## 0.2.0
 
 - Hecho de nuevo a partir del OptiScaler original. Ya no lleva código de ILION.

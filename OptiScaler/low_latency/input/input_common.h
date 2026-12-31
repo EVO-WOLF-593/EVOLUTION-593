@@ -224,6 +224,7 @@ class InputCommon
 
     // The XeLL context OptiScaler's XeFG paces with (see xefg_xell), released after XeFG's context is destroyed
     static xell_context_handle_t acquire_xefg_xell(IUnknown* pDevice);
+    static void dx11_swapchain_released();
     static void release_xefg_xell();
 
     // A changed output that waits for XeFG to start again

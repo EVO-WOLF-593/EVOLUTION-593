@@ -905,7 +905,10 @@ ULONG STDMETHODCALLTYPE WrappedIDXGISwapChain4::Release()
                 State::Instance().currentCommandQueue = nullptr;
 
             if (isCurrent)
+            {
                 State::Instance().SetSCBuffers({});
+                InputCommon::dx11_swapchain_released();
+            }
 
             auto fg = State::Instance().currentFG;
             if (isCurrent && fg != nullptr && fg->Mutex.getOwner() != 1 && fg->SwapchainContext() != nullptr)

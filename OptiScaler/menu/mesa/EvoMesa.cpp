@@ -1261,6 +1261,11 @@ const char* L(const char* spanish, const char* english)
 
 void Prepare()
 {
+    // A renderer that starts over (the game made another device) destroys every texture. ImGui asks again only for
+    // those of its letters, this one is ours to ask for
+    if (madeFor == ImGui::GetCurrentContext() && picture != nullptr && picture->Status == ImTextureStatus_Destroyed)
+        picture->Status = ImTextureStatus_WantCreate;
+
     if (madeFor == ImGui::GetCurrentContext() && madeFor != nullptr)
         return;
     madeFor = ImGui::GetCurrentContext();

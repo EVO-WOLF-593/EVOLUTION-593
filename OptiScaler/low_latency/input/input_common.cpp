@@ -1648,6 +1648,21 @@ void InputCommon::vk_device_destroyed(void* device)
     activeOutput = LowLatencyMode::None;
 }
 
+// nvapi goes on presenting for the device it was given: a game that let go of it and made another one was closed by it.
+// Called while the swapchain still keeps the device alive, the output starts again at the next one's presents
+void InputCommon::dx11_swapchain_released()
+{
+    if (output_api != API::DX11 || currently_active_tech.load() == nullptr)
+        return;
+
+    std::scoped_lock lock(create_tech_mutex);
+
+    LOG_INFO("DX11 swapchain released, the low latency output restarts on the next one");
+
+    deinit_current_tech();
+    activeOutput = LowLatencyMode::None;
+}
+
 void InputCommon::release_xefg_xell()
 {
     xefg_uses_output_xell = false;
