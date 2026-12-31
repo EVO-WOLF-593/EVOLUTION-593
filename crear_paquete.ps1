@@ -16,6 +16,7 @@ $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
 Write-Host "Compilando EVOLUTION-593 $version..."
 & $msbuild "$root\OptiScaler.sln" /t:OptiScaler /p:Configuration=Release /p:Platform=x64 /m /v:minimal /nologo
 if ($LASTEXITCODE -ne 0) { throw "La DLL no compila" }
+if ([Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes("$root\x64\Release\a\OptiScaler.dll")).Contains("EVOLUTION-593 bench")) { throw "Esta DLL lleva el grabador del banco: es solo nuestra" }
 
 cmd /c "`"$root\tools\compilar_quitar_reshade.bat`""
 if ($LASTEXITCODE -ne 0) { throw "DESINSTALAR-RESHADE no compila" }

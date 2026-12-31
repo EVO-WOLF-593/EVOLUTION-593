@@ -262,9 +262,37 @@ void FGHooks::ReleaseUnusableFGSwapchain(HWND hwnd, IUnknown* pDevice)
 // XeFG doesn't support exclusive fullscreen, it's emulated with a borderless window
 bool FGHooks::UseBorderless()
 {
-    return State::Instance().activeFgOutput == FGOutput::XeFG &&
-           Config::Instance()->FGXeFGForceBorderless.value_or_default();
+    return _interopBorderless || (State::Instance().activeFgOutput == FGOutput::XeFG &&
+                                  Config::Instance()->FGXeFGForceBorderless.value_or_default());
 }
+
+// EVOLUTION-593: DX11 games shown through DX12. In exclusive fullscreen, when the focus is lost (Alt+Tab), DXGI changes the
+// window's style from inside the present of the frame generation's own thread, and waits for the window's thread. That one is
+// often in the hidden DX11 present, waiting for the lock that Steam's overlay keeps around every present: both wait for ever
+// (Dark Souls 3). A window without borders the size of the screen looks and runs the same, and DXGI never touches it.
+// When the game wants another resolution than the desktop's it stays exclusive: its mouse would not match the picture
+static bool IsDesktopSize(HWND hWnd, UINT width, UINT height)
+{
+    // The real pixels: the monitor's rectangle is scaled in programs that don't know about DPI
+    MONITORINFOEXW monitor {};
+    monitor.cbSize = sizeof(monitor);
+    DEVMODEW mode {};
+    mode.dmSize = sizeof(mode);
+    return GetMonitorInfoW(MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST), &monitor) &&
+           EnumDisplaySettingsW(monitor.szDevice, ENUM_CURRENT_SETTINGS, &mode) && mode.dmPelsWidth == width &&
+           mode.dmPelsHeight == height;
+}
+
+bool FGHooks::InteropFullscreen(HWND hWnd, UINT width, UINT height, bool fullscreen)
+{
+    _interopBorderless =
+        fullscreen && State::Instance().activeFgOutput != FGOutput::XeFG && IsDesktopSize(hWnd, width, height);
+    if (_interopBorderless)
+        State::Instance().SCExclusiveFullscreenRequested = true;
+    return _interopBorderless;
+}
+
+bool FGHooks::InteropShownFullscreen() { return _interopBorderless && State::Instance().SCExclusiveFullscreen; }
 
 // Sends window messages, call it without holding the FG mutex
 void FGHooks::ApplyBorderless(IDXGIOutput* target)
@@ -763,6 +791,21 @@ HRESULT FGHooks::hkSetFullscreenState(IDXGISwapChain* This, BOOL Fullscreen, IDX
         fg->Deactivate();
     }
 
+    if (Fullscreen && !State::Instance().SCExclusiveFullscreen && State::Instance().activeFgOutput != FGOutput::XeFG)
+    {
+        UINT width = _targetWidth, height = _targetHeight;
+        DXGI_SWAP_CHAIN_DESC desc {};
+        if (width == 0 && SUCCEEDED(This->GetDesc(&desc)))
+        {
+            width = desc.BufferDesc.Width;
+            height = desc.BufferDesc.Height;
+        }
+
+        _interopBorderless = State::Instance().swapchainInteropApi == SwapchainInteropApi::Dx11wDx12 &&
+                             IsDesktopSize(_hwnd, width, height);
+        LOG_INFO("Fullscreen of a DX11 game: {}x{}, {}", width, height, _interopBorderless ? "borderless" : "exclusive");
+    }
+
     const bool borderless = UseBorderless();
     bool modeChanged = false;
     if (borderless)
@@ -1078,6 +1121,12 @@ HRESULT FGHooks::hkResizeBuffers(IDXGISwapChain* This, UINT BufferCount, UINT Wi
 
 HRESULT FGHooks::hkResizeTarget(IDXGISwapChain* This, const DXGI_MODE_DESC* pNewTargetParameters)
 {
+    if (pNewTargetParameters != nullptr)
+    {
+        _targetWidth = pNewTargetParameters->Width;
+        _targetHeight = pNewTargetParameters->Height;
+    }
+
     // Windowed games resize their window with it
     if (UseBorderless() && State::Instance().SCExclusiveFullscreen)
     {
@@ -1862,6 +1911,8 @@ void FGHooks::ReleaseFGSwapchain(IUnknown* swapchain, bool releaseReferences)
     State::Instance().currentFGSwapchain = nullptr;
     _releasedFGSwapchain = nullptr;
     _borderlessPending = false;
+    _interopBorderless = false;
+    _targetWidth = _targetHeight = 0;
     State::Instance().SCExclusiveFullscreen = false;
 
     if (State::Instance().currentSwapchain == swapchain)

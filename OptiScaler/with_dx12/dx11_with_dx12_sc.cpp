@@ -658,7 +658,21 @@ HRESULT STDMETHODCALLTYPE Dx11wDx12SC::SetFullscreenState(BOOL Fullscreen, IDXGI
 HRESULT STDMETHODCALLTYPE Dx11wDx12SC::GetFullscreenState(BOOL* pFullscreen, IDXGIOutput** ppTarget)
 {
     if (_fgSwapChain != nullptr)
-        return _fgSwapChain->GetFullscreenState(pFullscreen, ppTarget);
+    {
+        const auto result = _fgSwapChain->GetFullscreenState(pFullscreen, ppTarget);
+
+        if (SUCCEEDED(result) && FGHooks::InteropShownFullscreen())
+        {
+            if (pFullscreen != nullptr)
+                *pFullscreen = TRUE;
+
+            // Fullscreen reports its output, games use it
+            if (ppTarget != nullptr && *ppTarget == nullptr)
+                _fgSwapChain->GetContainingOutput(ppTarget);
+        }
+
+        return result;
+    }
 
     return _real != nullptr ? _real->GetFullscreenState(pFullscreen, ppTarget) : DXGI_ERROR_DEVICE_REMOVED;
 }
@@ -676,7 +690,7 @@ HRESULT STDMETHODCALLTYPE Dx11wDx12SC::GetDesc(DXGI_SWAP_CHAIN_DESC* pDesc)
         // Real one is always windowed on its hidden window
         BOOL fullscreen = FALSE;
         if (_fgSwapChain != nullptr && SUCCEEDED(_fgSwapChain->GetFullscreenState(&fullscreen, nullptr)))
-            pDesc->Windowed = !fullscreen;
+            pDesc->Windowed = !fullscreen && !FGHooks::InteropShownFullscreen();
     }
 
     return result;
@@ -822,7 +836,14 @@ HRESULT STDMETHODCALLTYPE Dx11wDx12SC::GetDesc1(DXGI_SWAP_CHAIN_DESC1* pDesc)
 HRESULT STDMETHODCALLTYPE Dx11wDx12SC::GetFullscreenDesc(DXGI_SWAP_CHAIN_FULLSCREEN_DESC* pDesc)
 {
     if (_fgSwapChain != nullptr)
-        return _fgSwapChain->GetFullscreenDesc(pDesc);
+    {
+        const auto result = _fgSwapChain->GetFullscreenDesc(pDesc);
+
+        if (SUCCEEDED(result) && pDesc != nullptr && FGHooks::InteropShownFullscreen())
+            pDesc->Windowed = FALSE;
+
+        return result;
+    }
 
     return _real1 != nullptr ? _real1->GetFullscreenDesc(pDesc) : DXGI_ERROR_DEVICE_REMOVED;
 }

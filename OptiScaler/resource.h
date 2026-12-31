@@ -24,8 +24,8 @@
 #define VER_BUILD_NUMBER 1
 
 // EVOLUTION-593 version, the only place it is written
-#define EVO_VERSION_NUM 0, 2, 1, 0
-#define EVO_VERSION_STR "0.2.1"
+#define EVO_VERSION_NUM 0, 2, 2, 0
+#define EVO_VERSION_STR "0.2.2"
 #define VER_DEV_RELEASE
 // #define VER_PRE_RELEASE
 

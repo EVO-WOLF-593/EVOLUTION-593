@@ -804,7 +804,11 @@ HRESULT DxgiFactoryHooks::CreateSwapChain(IDXGIFactory* realFactory, IUnknown* p
                             ScopedSkipFGSCCreation skipFGSCCreation {};
                             PluginInputs::Dx11Scope dx11Scope {};
                             EvoInnerSwapchain inner(realFactory, (void*) &DxgiFactoryHooks::CreateSwapChainForHwndDirect);
-                            fgScResult = FGHooks::CreateSwapChain(realFactory, dx12Queue, &fgDesc, &fgSwapChain);
+                            DXGI_SWAP_CHAIN_DESC shownDesc = fgDesc;
+                            if (FGHooks::InteropFullscreen(localDesc.OutputWindow, realDesc.BufferDesc.Width,
+                                                           realDesc.BufferDesc.Height, !fgDesc.Windowed))
+                                shownDesc.Windowed = TRUE;
+                            fgScResult = FGHooks::CreateSwapChain(realFactory, dx12Queue, &shownDesc, &fgSwapChain);
                             fgSwapChainIsRealFG = SUCCEEDED(fgScResult) && fgSwapChain != nullptr;
                         }
 
@@ -1245,9 +1249,13 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwndDirect(IDXGIFactory2* realFactor
                             ScopedSkipFGSCCreation skipFGSCCreation {};
                             PluginInputs::Dx11Scope dx11Scope {};
                             EvoInnerSwapchain inner(realFactory, (void*) &DxgiFactoryHooks::CreateSwapChainForHwndDirect);
+                            const bool shownWindowed =
+                                FGHooks::InteropFullscreen(hWnd, realDesc.Width, realDesc.Height,
+                                                           pFullscreenDesc != nullptr && !localFullscreenDesc.Windowed);
                             fgScResult = FGHooks::CreateSwapChainForHwnd(
                                 realFactory, dx12Queue, hWnd, &fgDesc,
-                                pFullscreenDesc != nullptr ? &localFullscreenDesc : nullptr, pRestrictToOutput,
+                                pFullscreenDesc != nullptr && !shownWindowed ? &localFullscreenDesc : nullptr,
+                                pRestrictToOutput,
                                 &fgSwapChain1);
 
                             fgSwapChainIsRealFG = SUCCEEDED(fgScResult) && fgSwapChain1 != nullptr;

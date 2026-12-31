@@ -237,7 +237,11 @@ HRESULT DxgiFactoryWrappedCalls::CreateSwapChain(IDXGIFactory* realFactory, Wrap
                         {
                             ScopedSkipFGSCCreation skipFGSCCreation {};
                             PluginInputs::Dx11Scope dx11Scope {};
-                            fgScResult = FGHooks::CreateSwapChain(wrappedFactory, dx12Queue, &fgDesc, &fgSwapChain);
+                            DXGI_SWAP_CHAIN_DESC shownDesc = fgDesc;
+                            if (FGHooks::InteropFullscreen(localDesc.OutputWindow, realDesc.BufferDesc.Width,
+                                                           realDesc.BufferDesc.Height, !fgDesc.Windowed))
+                                shownDesc.Windowed = TRUE;
+                            fgScResult = FGHooks::CreateSwapChain(wrappedFactory, dx12Queue, &shownDesc, &fgSwapChain);
                             fgSwapChainIsRealFG = SUCCEEDED(fgScResult) && fgSwapChain != nullptr;
                         }
 
@@ -649,9 +653,13 @@ HRESULT DxgiFactoryWrappedCalls::CreateSwapChainForHwnd(IDXGIFactory2* realFacto
                         {
                             ScopedSkipFGSCCreation skipFGSCCreation {};
                             PluginInputs::Dx11Scope dx11Scope {};
+                            const bool shownWindowed =
+                                FGHooks::InteropFullscreen(hWnd, realDesc.Width, realDesc.Height,
+                                                           pFullscreenDesc != nullptr && !localFullscreenDesc.Windowed);
                             fgScResult = FGHooks::CreateSwapChainForHwnd(
                                 wrappedFactory, dx12Queue, hWnd, &fgDesc,
-                                pFullscreenDesc != nullptr ? &localFullscreenDesc : nullptr, pRestrictToOutput,
+                                pFullscreenDesc != nullptr && !shownWindowed ? &localFullscreenDesc : nullptr,
+                                pRestrictToOutput,
                                 &fgSwapChain1);
                             fgSwapChainIsRealFG = SUCCEEDED(fgScResult) && fgSwapChain1 != nullptr;
                         }

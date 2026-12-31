@@ -24,6 +24,13 @@ class FGHooks
     static void ClearDx12InteropPresentSC(IUnknown* pSwapChain);
     static bool IsDx12InteropPresentSC(IUnknown* pSwapChain);
 
+    // EVOLUTION-593: a DX11 game asks for fullscreen when creating its swapchain. True: create it windowed, it will be shown
+    // without borders over the whole screen (see FG_Hooks.cpp). Before creating the frame generation's
+    static bool InteropFullscreen(HWND hWnd, UINT width, UINT height, bool fullscreen);
+    // True: the game must be told that it is in fullscreen, though its window only covers the screen. Dark Souls 3 asks every
+    // frame and minimizes itself when it is not. Only the game: the frame generation has to know what it really is
+    static bool InteropShownFullscreen();
+
     // True while FG runs on another window, this window gets no FG and leaves the current swapchain state alone
     static bool IsOtherWindowThanFG(HWND hwnd);
 
@@ -64,6 +71,9 @@ class FGHooks
     inline static double _lastFGFrameTime = -1.0;
     inline static bool _skipReleaseChecks = false;
     inline static bool _borderlessPending = false;
+    inline static bool _interopBorderless = false;
+    inline static UINT _targetWidth = 0; // the last size the game asked its window or the screen to be
+    inline static UINT _targetHeight = 0;
     inline static bool _windowSaved = false;
     inline static LONG_PTR _savedStyle = 0;
     inline static LONG_PTR _savedExStyle = 0;

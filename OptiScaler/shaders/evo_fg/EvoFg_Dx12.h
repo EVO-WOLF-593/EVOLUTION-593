@@ -11,7 +11,6 @@
 #include <dxgi1_6.h>
 #include <shaders/Shader_Dx12Utils.h>
 #include <shaders/Shader_Dx12.h>
-#include "EvoCapture_Dx12.h"
 #include "EvoFlow_Dx12.h"
 #include "EvoMatch_Dx12.h"
 #include "EvoNet_Dx12.h"
@@ -94,7 +93,6 @@ class EvoFg_Dx12 : public Shader_Dx12
 
     FrameDescriptorHeap _frameHeaps[EvoFg_NUM_OF_HEAPS];
     EvoMatch_Dx12 _match; // whether the HUD-less image is this frame's
-    EvoCapture_Dx12 _capture; // the test bench recording
     std::unique_ptr<EvoFlow_Dx12> _flow; // the optical flow (phase 4)
     std::unique_ptr<EvoField_Dx12> _field; // the motion field and the previous depth (phase 2.0)
     std::unique_ptr<EvoFlowPass_Dx12> _clean; // takes away the specks (phase 2.3)

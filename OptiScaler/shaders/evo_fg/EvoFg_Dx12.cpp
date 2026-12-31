@@ -314,13 +314,18 @@ bool EvoFg_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, const Frame& given
             in.previous = _previous, in.current = _current, in.field = field, in.flow = flow, in.t = t;
             in.previousDepth = previousDepth, in.depth = frame.depth.resource, in.nearIsLarge = frame.invertedDepth;
             in.depthArea[0] = fieldIn.depthAreaW, in.depthArea[1] = fieldIn.depthAreaH;
-            const auto rawDesc = given.motion.resource->GetDesc(); // as it came: 0 where it is not known
-            in.motion = given.motion.resource;
-            in.motionSure = !given.guessed; // in the game's own, 0 is still, not unknown
             in.shade = shade;
-            in.motionArea[0] = given.mvAreaWidth > 0 ? given.mvAreaWidth : (float) rawDesc.Width;
-            in.motionArea[1] = given.mvAreaHeight > 0 ? given.mvAreaHeight : (float) rawDesc.Height;
-            in.motionScale[0] = given.mvScaleX, in.motionScale[1] = given.mvScaleY;
+            // A guess does not tell what stands still from what moves: the camera worked out from it breaks the character. Without it the
+            // network goes by the field, which is mended. Dark Souls 3: 2.7% of the character's still points broken instead of 51%
+            if (!given.guessed)
+            {
+                const auto rawDesc = given.motion.resource->GetDesc();
+                in.motion = given.motion.resource;
+                in.motionSure = true; // 0 is still, not unknown
+                in.motionArea[0] = given.mvAreaWidth > 0 ? given.mvAreaWidth : (float) rawDesc.Width;
+                in.motionArea[1] = given.mvAreaHeight > 0 ? given.mvAreaHeight : (float) rawDesc.Height;
+                in.motionScale[0] = given.mvScaleX, in.motionScale[1] = given.mvScaleY;
+            }
             if (!hudless)
             {
                 Barrier(cmdList, _hud[1 - _hudRead], _hudState[1 - _hudRead], kRead);
@@ -366,31 +371,6 @@ bool EvoFg_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, const Frame& given
     Barrier(cmdList, given.motion.resource, kRead, given.motion.state);
     if (hasDepth)
         Barrier(cmdList, frame.depth.resource, kRead, frame.depth.state);
-    // The test bench: this frame's images as the generator saw them, when a recording is on
-    {
-        EvoCapture_Dx12::Image images[4] = {
-            { { 'P', 'R', 'E', 'S' }, _present, kRead },
-            { { 'B', 'A', 'S', 'E' }, hudless ? _current : nullptr, kRead },
-            { { 'M', 'O', 'T', 'N' }, given.motion.resource, given.motion.state },
-            { { 'D', 'P', 'T', 'H' }, hasDepth ? frame.depth.resource : nullptr, hasDepth ? frame.depth.state : D3D12_RESOURCE_STATE_COMMON },
-        };
-        EvoCapture_Dx12::Meta meta;
-        meta.frameId = frame.frameId;
-        const auto givenDesc = given.motion.resource->GetDesc(); // as it came: the bench mends it itself
-        meta.mvScaleX = given.mvScaleX;
-        meta.mvScaleY = given.mvScaleY;
-        meta.mvAreaW = given.mvAreaWidth > 0 ? given.mvAreaWidth : (float) givenDesc.Width;
-        meta.mvAreaH = given.mvAreaHeight > 0 ? given.mvAreaHeight : (float) givenDesc.Height;
-        if (hasDepth)
-        {
-            const auto depthDesc = frame.depth.resource->GetDesc();
-            meta.depthAreaW = frame.depthAreaWidth > 0 ? frame.depthAreaWidth : (float) depthDesc.Width;
-            meta.depthAreaH = frame.depthAreaHeight > 0 ? frame.depthAreaHeight : (float) depthDesc.Height;
-        }
-        meta.invertedDepth = frame.invertedDepth;
-        meta.hasHudless = hudless;
-        _capture.Frame(_device, cmdList, images, 4, meta);
-    }
 
     Barrier(cmdList, _present, kRead, kWait);
 

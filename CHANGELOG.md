@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.2.2
+
+- DirectX 11 a pantalla completa: el juego ya no se congela al salir con Alt+Tab con la capa de Steam encendida (visto en Dark Souls III). Si la resolución del juego no es la del escritorio, todavía puede pasar.
+- Generador B, en juegos sin escalador: el personaje ya no se deshace al girar la cámara (Dark Souls III). Queda algo de rastro en su borde en los giros rápidos.
+
 ## 0.2.1
 
 - El menú ya no pierde las cintas, los botones y las perillas cuando el juego cambia de tamaño o pasa a pantalla completa (visto en Dark Souls III).

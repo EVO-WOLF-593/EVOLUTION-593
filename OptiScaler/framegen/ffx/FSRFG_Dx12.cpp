@@ -7,7 +7,6 @@
 #include <Util.h>
 #include <misc/EvoPaths.h>
 #include <fstream>
-#include <shaders/evo_fg/EvoCapture_Dx12.h>
 
 #include <hudfix/Hudfix_Dx11.h>
 #include <hudfix/Hudfix_Dx12.h>
@@ -1235,30 +1234,6 @@ bool FSRFG_Dx12::DispatchEvo(ffxDispatchDescFrameGeneration* params, int fIndex)
     }
     if (hudlessState != 1) // 1 or 3 is for the generator to say, it looks at the picture
         EvoFg_Dx12::HudlessState = hudlessState;
-    // A test asks for a recording by itself: EVO_GRABAR=<generated frames to wait> in the environment, or that number in
-    // EVOLUTION-593\\grabar.txt, which may also appear while the game runs. The file is used once
-    {
-        static const auto root = Evo::DataRoot(Util::ExePath().parent_path());
-        static int wait = []
-        {
-            const wchar_t* text = _wgetenv(L"EVO_GRABAR");
-            return text != nullptr ? _wtoi(text) : 0;
-        }();
-        static uint32_t calls = 0;
-        if (wait <= 0 && calls++ % 64 == 0)
-        {
-            const auto path = root / L"grabar.txt";
-            if (std::ifstream file(path); file)
-            {
-                file >> wait;
-                file.close();
-                std::error_code ignored;
-                std::filesystem::remove(path, ignored);
-            }
-        }
-        if (wait > 0 && --wait == 0)
-            EvoCapture_Dx12::Request(60, root / L"Banco");
-    }
     if (EvoScout_Dx12::Active())
         EvoScout_Dx12::Note(cmdList, std::format("GENERADOR: fotograma {} hueco {} sin HUD: {}", params->frameID, fIndex, hudlessState));
 

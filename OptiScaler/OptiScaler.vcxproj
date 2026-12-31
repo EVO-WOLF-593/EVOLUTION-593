@@ -983,8 +983,6 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="misc\renegado\Solutions.h" />
     <ClInclude Include="misc\renegado\UndoFile.h" />
     <ClInclude Include="misc\renegado\stb_image.h" />
-    <ClCompile Include="shaders\evo_fg\EvoCapture_Dx12.cpp" />
-    <ClInclude Include="shaders\evo_fg\EvoCapture_Dx12.h" />
     <ClCompile Include="shaders\evo_fg\EvoFg_Dx12.cpp" />
     <ClInclude Include="shaders\evo_fg\EvoFg_Dx12.h" />
     <ClCompile Include="shaders\evo_fg\EvoFlow_Dx12.cpp" />
